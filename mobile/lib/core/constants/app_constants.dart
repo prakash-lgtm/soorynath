@@ -14,8 +14,11 @@ class AppConstants {
   static const String keyActiveEmergencyId = 'sorynth_active_emergency_id';
   static const String keyUserSession = 'sorynth_user_session';
   static const String keyGuestId = 'sorynth_guest_id_v1';
+  static const String keyRelayTransitQueue = 'sorynth_relay_transit_queue_v1';
+  static const String keyDeliveredEmergencyIds =
+      'sorynth_delivered_emergency_ids_v1';
 
-  // Bluetooth Low Energy Constants for ESP32
+  // Bluetooth Low Energy Constants for ESP32 & Phone-to-Phone Mesh
   static const String esp32ServiceUuid =
       '6E400001-B5A3-F393-E0A9-E50E24DCCA9E';
   static const String esp32TxCharUuid =
@@ -23,6 +26,10 @@ class AppConstants {
   static const String esp32RxCharUuid =
       '6E400003-B5A3-F393-E0A9-E50E24DCCA9E';
   static const String esp32DevicePrefix = 'SORYNTH';
+  static const String esp32Node1Prefix = 'SORYNTH-NODE';
+  static const String esp32GatewayPrefix = 'SORYNTH-GW-';
+  static const String esp32RelayPrefix = 'SORYNTH-RL_';
+  static const String blePhonePeerPrefix = 'SORYNTH-PH_';
 
   // LoRa Configuration Specs
   static const int maxLoRaHops = 5;

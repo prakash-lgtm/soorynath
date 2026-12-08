@@ -18,7 +18,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, checkBackendConnection } from '../serv
 
 export const SettingsPage: React.FC = () => {
   const { user, profile, operatorRole, signOut } = useAuth();
-  const { soundAlertEnabled, setSoundAlertEnabled } = useEmergencies();
+  const { soundAlertEnabled, setSoundAlertEnabled, isAlarmPlaying, triggerTestAlarm, stopAlarm } = useEmergencies();
   const { theme, setTheme, isDark } = useTheme();
 
   const [copiedSql, setCopiedSql] = useState(false);
@@ -327,26 +327,42 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.emergency_updates;`;
             </div>
 
             {/* Audio Alert toggle switch */}
-            <div className="p-3.5 rounded-[14px] bg-slate-100/80 dark:bg-black/40 border border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between">
+            <div className="p-3.5 rounded-[14px] bg-slate-100/80 dark:bg-black/40 border border-black/[0.06] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-full bg-ios-blue/15 flex items-center justify-center text-ios-blue">
                   <Volume2 className="w-4 h-4" />
                 </div>
                 <div>
                   <span className="font-medium text-slate-900 dark:text-white block">Incoming SOS Audio Siren</span>
-                  <span className="text-[11px] text-slate-500 dark:text-ios-secondary">Web Audio tone on new emergency alerts</span>
+                  <span className="text-[11px] text-slate-500 dark:text-ios-secondary">
+                    Plays custom SOS siren audio on new emergency alerts
+                  </span>
                 </div>
               </div>
 
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={soundAlertEnabled}
-                  onChange={(e) => setSoundAlertEnabled(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-ios-green"></div>
-              </label>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => (isAlarmPlaying ? stopAlarm() : void triggerTestAlarm())}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all active:scale-95 ${
+                    isAlarmPlaying
+                      ? 'bg-ios-red text-white border-ios-red animate-pulse'
+                      : 'bg-white dark:bg-white/[0.08] text-slate-700 dark:text-white border-black/[0.08] dark:border-white/[0.12] hover:bg-slate-200 dark:hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {isAlarmPlaying ? 'Stop Siren' : 'Test SOS Sound'}
+                </button>
+
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={soundAlertEnabled}
+                    onChange={(e) => setSoundAlertEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-ios-green"></div>
+                </label>
+              </div>
             </div>
 
             <div className="pt-2">

@@ -165,6 +165,7 @@ class _SosSendingScreenState extends ConsumerState<SosSendingScreen> {
 
     if (confirm == true && mounted) {
       _dispatchSubscription?.cancel();
+      await ref.read(emergencyRepositoryProvider).abortActiveDispatch();
       if (_currentEmergency != null) {
         await ref
             .read(emergencyRepositoryProvider)
@@ -173,7 +174,7 @@ class _SosSendingScreenState extends ConsumerState<SosSendingScreen> {
       if (mounted) {
         if (_currentEmergency?.isGuest == true ||
             ref.read(supabaseServiceProvider).currentUser == null) {
-          if (context.canPop()) {
+          if (GoRouter.maybeOf(context)?.canPop() ?? false) {
             context.pop();
           } else {
             context.go(AppRoutes.guestSos);
@@ -215,7 +216,7 @@ class _SosSendingScreenState extends ConsumerState<SosSendingScreen> {
     final secondaryText = isDark ? AppColors.darkSecondaryText : AppColors.secondaryText;
 
     return PopScope(
-      canPop: false,
+      canPop: _isFinished,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) _confirmCancel();
       },
@@ -444,6 +445,20 @@ class _SosSendingScreenState extends ConsumerState<SosSendingScreen> {
                           ],
                         ),
                       ),
+                      if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => context.pop(),
+                          icon: const Icon(Icons.replay_rounded, size: 18),
+                          label: const Text('Back to Send Another SOS'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      ],
                     ]
                     else
                       Container(

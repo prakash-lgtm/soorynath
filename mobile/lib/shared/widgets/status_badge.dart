@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_constants.dart';
 
+export 'gateway_relay_bar.dart';
+
 class StatusBadge extends StatelessWidget {
   final EmergencyStatus status;
   final bool isCompact;

@@ -268,6 +268,46 @@ void main() {
       expect(find.textContaining('SOS Sending Screen Target'), findsOneWidget);
     });
 
+    testWidgets('Small finger movement does not cancel a full SOS hold', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final storage = OfflineStorageService(prefs);
+      final repo = EmergencyRepository(
+        supabaseService: FakeTestSupabaseService(),
+        bluetoothService: FakeTestBluetoothService(),
+        connectivityService: FakeTestConnectivityService(),
+        storageService: storage,
+      );
+      final capturedDispatches = <EmergencyModel>[];
+      final router = createTestRouter(capturedDispatches);
+
+      await tester.pumpWidget(
+        buildGuestSosApp(router: router, repo: repo, storage: storage),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final button = find.byType(SosButton);
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 500));
+      await gesture.moveBy(const Offset(8, 6));
+      await tester.pump(const Duration(milliseconds: 1100));
+      await gesture.up();
+      // Use bounded pump instead of pumpAndSettle: the connectivity stream in
+      // SosSendingScreen runs indefinitely and would cause pumpAndSettle to
+      // time out. The navigation and dispatch happen synchronously at trigger.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(capturedDispatches, hasLength(1));
+      expect(find.textContaining('SOS Sending Screen Target'), findsOneWidget);
+    });
+
     testWidgets('4. Releasing cancels the hold', (WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;

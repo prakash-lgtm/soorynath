@@ -2,6 +2,7 @@
 **/.dart_tool/
 **/build/
 **/.gradle/
+**/.flutter-plugins
 **/.flutter-plugins-dependencies
 
 # Dashboard temporary files

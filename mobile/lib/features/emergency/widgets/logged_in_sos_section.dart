@@ -78,15 +78,16 @@ class _LoggedInSosSectionState extends ConsumerState<LoggedInSosSection> {
     });
 
     try {
-      final gpsState = ref.read(gpsNotifierProvider).value;
       final userProfile = ref.read(userProfileProvider);
       final supabase = ref.read(supabaseServiceProvider);
       final storage = ref.read(offlineStorageServiceProvider);
 
-      final bool hasGps = gpsState?.isSuccess == true;
-      final double lat = hasGps ? gpsState!.latitude : 0.0;
-      final double lng = hasGps ? gpsState!.longitude : 0.0;
-      final double? acc = hasGps ? gpsState!.accuracy : null;
+      final gpsState = ref.read(gpsNotifierProvider).value;
+      final bool hasGps = gpsState?.isSuccess == true &&
+          (gpsState!.latitude != 0.0 || gpsState.longitude != 0.0);
+      final double lat = hasGps ? gpsState.latitude : 0.0;
+      final double lng = hasGps ? gpsState.longitude : 0.0;
+      final double? acc = hasGps ? gpsState.accuracy : null;
 
       final user = supabase.currentUser;
       final resolvedPersonId = user?.id ?? storage.getOrCreateGuestId();
@@ -122,7 +123,7 @@ class _LoggedInSosSectionState extends ConsumerState<LoggedInSosSection> {
         isGuest: user == null,
       );
 
-      context.push(AppRoutes.sosSending, extra: emergency).then((_) {
+      context.push(AppRoutes.sosSending, extra: emergency).whenComplete(() {
         if (mounted) {
           setState(() {
             _isDispatching = false;

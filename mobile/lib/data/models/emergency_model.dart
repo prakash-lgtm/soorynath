@@ -182,8 +182,19 @@ class EmergencyModel {
     };
   }
 
-  /// Compact payload optimized for LoRa packets over BLE
+  /// Compact payload optimized for LoRa packets over BLE (< 255 bytes OTA)
   Map<String, dynamic> toLoRaPayload() {
+    final trimmedName = personName.trim();
+    final compactName = trimmedName.length > 16
+        ? trimmedName.substring(0, 16)
+        : trimmedName;
+    final trimmedPhone = phone?.trim();
+    final compactPhone = (trimmedPhone != null && trimmedPhone.isNotEmpty)
+        ? (trimmedPhone.length > 15
+            ? trimmedPhone.substring(0, 15)
+            : trimmedPhone)
+        : null;
+
     return {
       'id': emergencyId,
       't': emergencyType.code,
@@ -191,9 +202,72 @@ class EmergencyModel {
       'lng': double.parse(longitude.toStringAsFixed(6)),
       'acc': accuracy?.round() ?? 0,
       'hops': hopCount,
+      if (relayPath.isNotEmpty) 'path': relayPath,
       'ts': timestamp.millisecondsSinceEpoch ~/ 1000,
+      'g': isGuest ? 1 : 0,
+      if (compactName.isNotEmpty) 'n': compactName,
+      if (compactPhone != null) 'p': compactPhone,
       'm': message.length > 40 ? message.substring(0, 40) : message,
     };
+  }
+
+  /// Parses compact LoRa/BLE `#SORYNTH#` or `#RELAY#` JSON payloads into [EmergencyModel].
+  factory EmergencyModel.fromCompactMeshPayload(
+    Map<String, dynamic> p, {
+    String? fallbackId,
+    int? hopCountOverride,
+    List<String>? relayPathOverride,
+    EmergencyStatus status = EmergencyStatus.relayReceived,
+    CommunicationMethod? communicationMethodOverride,
+  }) {
+    final resolvedId =
+        (p['id'] ?? p['emergency_id'] ?? p['emergency_code'] ?? fallbackId ?? '')
+            .toString();
+    final rawTs = (p['ts'] as num?)?.toInt();
+    final parsedTimestamp = rawTs != null
+        ? DateTime.fromMillisecondsSinceEpoch(rawTs * 1000, isUtc: true)
+        : DateTime.now().toUtc();
+
+    final rawPath = p['path'] ?? p['relay_path'];
+    final List<String> parsedPath = relayPathOverride ??
+        (rawPath is List
+            ? rawPath.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+            : const []);
+    final resolvedHops =
+        hopCountOverride ?? (p['hops'] as num?)?.toInt() ?? parsedPath.length;
+
+    return EmergencyModel(
+      emergencyId: resolvedId,
+      personId: (p['person_id'] ?? 'LORA_MESH').toString(),
+      personName: (p['n'] ??
+              p['victim_name'] ??
+              p['sender_name'] ??
+              p['person_name'] ??
+              'LoRa Civilian')
+          .toString(),
+      phone: (p['p'] ?? p['phone'] ?? p['sender_phone'])?.toString(),
+      latitude: (p['lat'] ?? p['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (p['lng'] ?? p['longitude'] as num?)?.toDouble() ?? 0.0,
+      accuracy:
+          (p['acc'] ?? p['accuracy'] ?? p['accuracy_meters'] as num?)?.toDouble(),
+      emergencyType: EmergencyType.fromCode(
+          (p['t'] ?? p['emergency_type'] ?? 'OTHER').toString()),
+      message: (p['m'] ??
+              p['message'] ??
+              p['custom_message'] ??
+              'Emergency SOS via BLE/LoRa Mesh')
+          .toString(),
+      communicationMethod: communicationMethodOverride ??
+          (resolvedHops > 1
+              ? CommunicationMethod.loraRelay
+              : CommunicationMethod.bluetoothLora),
+      status: status,
+      timestamp: parsedTimestamp,
+      hopCount: resolvedHops,
+      relayPath: parsedPath,
+      isGuest: p['g'] == 1 || p['is_guest'] == true,
+      wasQueuedOffline: true,
+    );
   }
 
   factory EmergencyModel.fromJson(Map<String, dynamic> json) {

@@ -140,7 +140,11 @@ class HomeScreen extends ConsumerWidget {
               // Direct Logged-In SOS Controls: 1. HOLD SOS button, 2. Category selection, 3. Optional description
               const LoggedInSosSection(),
 
-              const SizedBox(height: 28),
+              const SizedBox(height: 16),
+
+              const GatewayRelayBar(),
+
+              const SizedBox(height: 20),
 
               // Recent Emergency History Preview
               Row(

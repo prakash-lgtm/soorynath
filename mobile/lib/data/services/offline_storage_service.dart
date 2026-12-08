@@ -61,24 +61,42 @@ class OfflineStorageService {
     await _prefs.remove(AppConstants.keyActiveEmergencyId);
   }
 
+  String getOrCreatePeerNodeId() {
+    final guestId = getOrCreateGuestId();
+    final suffix = guestId.length >= 4
+        ? guestId.substring(guestId.length - 4)
+        : guestId;
+    return 'PH_$suffix';
+  }
+
   // ---------------------------------------------------------------------------
   // Offline SOS Emergency Queue & History Persistence
   // ---------------------------------------------------------------------------
 
-  List<EmergencyModel> getAllEmergencies() {
-    try {
-      final rawList = _prefs.getStringList(AppConstants.keyPendingEmergencies);
-      if (rawList == null || rawList.isEmpty) return [];
+  List<EmergencyModel> _decodeEmergencyList(String key) {
+    final rawList = _prefs.getStringList(key);
+    if (rawList == null || rawList.isEmpty) return [];
 
-      return rawList.map((itemStr) {
-        final Map<String, dynamic> map = jsonDecode(itemStr);
-        return EmergencyModel.fromJson(map);
-      }).toList()
-        ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    } catch (e) {
-      debugPrint('[OfflineStorage] Error reading emergencies: $e');
-      return [];
+    final parsed = <EmergencyModel>[];
+    for (final itemStr in rawList) {
+      try {
+        final decoded = jsonDecode(itemStr);
+        if (decoded is Map<String, dynamic>) {
+          final em = EmergencyModel.fromJson(decoded);
+          if (em.emergencyId.isNotEmpty) {
+            parsed.add(em);
+          }
+        }
+      } catch (e) {
+        debugPrint('[OfflineStorage] Skipped corrupt record in $key: $e');
+      }
     }
+    parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    return parsed;
+  }
+
+  List<EmergencyModel> getAllEmergencies() {
+    return _decodeEmergencyList(AppConstants.keyPendingEmergencies);
   }
 
   List<EmergencyModel> getPendingEmergencies() {
@@ -141,6 +159,60 @@ class OfflineStorageService {
     list.removeWhere((e) => e.emergencyId == emergencyId);
     final rawList = list.map((e) => jsonEncode(e.toJson())).toList();
     await _prefs.setStringList(AppConstants.keyPendingEmergencies, rawList);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multi-Hop Phone-to-Phone Relay Transit Queue & Delivered Deduplication
+  // ---------------------------------------------------------------------------
+
+  List<EmergencyModel> getRelayTransitQueue() {
+    return _decodeEmergencyList(AppConstants.keyRelayTransitQueue);
+  }
+
+  Future<void> saveRelayTransitItem(EmergencyModel item) async {
+    if (isEmergencyMarkedDelivered(item.emergencyId)) return;
+    final list = getRelayTransitQueue();
+    final idx = list.indexWhere((e) => e.emergencyId == item.emergencyId);
+    if (idx >= 0) {
+      // Keep higher hop/progress state when merging
+      list[idx] = item;
+    } else {
+      list.insert(0, item);
+      if (list.length > 32) {
+        list.removeRange(32, list.length);
+      }
+    }
+    final rawList = list.map((e) => jsonEncode(e.toJson())).toList();
+    await _prefs.setStringList(AppConstants.keyRelayTransitQueue, rawList);
+  }
+
+  Future<void> removeRelayTransitItem(String emergencyId) async {
+    final list = getRelayTransitQueue();
+    list.removeWhere((e) => e.emergencyId == emergencyId);
+    final rawList = list.map((e) => jsonEncode(e.toJson())).toList();
+    await _prefs.setStringList(AppConstants.keyRelayTransitQueue, rawList);
+  }
+
+  bool isEmergencyMarkedDelivered(String emergencyId) {
+    final delivered =
+        _prefs.getStringList(AppConstants.keyDeliveredEmergencyIds) ??
+            const [];
+    return delivered.contains(emergencyId);
+  }
+
+  Future<void> markEmergencyIdDelivered(String emergencyId) async {
+    if (emergencyId.isEmpty) return;
+    final delivered = List<String>.from(
+        _prefs.getStringList(AppConstants.keyDeliveredEmergencyIds) ??
+            const []);
+    delivered.remove(emergencyId);
+    delivered.insert(0, emergencyId);
+    if (delivered.length > 64) {
+      delivered.removeRange(64, delivered.length);
+    }
+    await _prefs.setStringList(
+        AppConstants.keyDeliveredEmergencyIds, delivered);
+    await removeRelayTransitItem(emergencyId);
   }
 }
 

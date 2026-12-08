@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SORYNTH Project Roadmap</title>
+<style>
+  @page { size: A4; margin: 15mm; }
+  body { margin: 0; font: 11pt/1.42 system-ui, sans-serif; color: #19283a; background: #fff; }
+  main { max-width: 180mm; margin: 32px auto; padding: 0 20px; }
+  h1 { margin: 0 0 8px; font-size: 28pt; letter-spacing: -.035em; line-height: 1.15; }
+  header { border-bottom: 2px solid #166268; padding-bottom: 12px; }
+  p { margin: 4px 0; }
+  ol { list-style: decimal-leading-zero; margin: 12px 0; padding-left: 29px; }
+  li { padding: 7px 0 8px 5px; border-bottom: 1px solid #d7e1e6; break-inside: avoid; }
+  li::marker { color: #166268; font-weight: 700; }
+  h2 { margin: 0; font-size: 13pt; }
+  aside { margin-top: 10px; break-inside: avoid; }
+  a { color: #145960; }
+  .baseline { border-left: 3px solid #166268; padding-left: 10px; }
+  @media print { main { margin: 0; padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SORYNTH Project Roadmap</h1>
+    <p>Prove that one SOS reaches a rescue operator over both internet and LoRa. The Flutter app, React dashboard, Supabase database scripts, and ESP32 firmware are already in the repository. Verify them together on real devices before adding more screens.</p>
+  </header>
+  <ol>
+    <li>
+      <h2>Prove the online flow</h2>
+      <p>Set up staging Supabase, apply the <a href="mobile/supabase/migrations/20261104000001_sorynth_initial_schema.sql">database migration</a> and required <a href="dashboard/src/sql/">dashboard SQL</a>, then connect the Android app and dashboard. Test guest and registered SOS.</p>
+      <p><strong>Done when:</strong> One alert appears once with the correct location, and the phone sees operator acknowledgement and resolution.</p>
+    </li>
+    <li>
+      <h2>Prove the off-grid flow</h2>
+      <p>Flash the sender and gateway using the <a href="firmware/README.md">firmware guide</a>. Disable internet on the sending phone but keep Bluetooth on. Test phone → BLE → ESP32 → LoRa → gateway → Supabase. Then add the relay node.</p>
+      <p><strong>Done when:</strong> The dashboard displays the incident and the phone reports delivery only after cloud confirmation.</p>
+    </li>
+    <li>
+      <h2>Test failures and recovery</h2>
+      <p>Repeat with gateway Wi-Fi down, a node reboot, poor radio signal, and repeated sends.</p>
+      <p><strong>Done when:</strong> Queued alerts survive restarts, retries don’t create duplicate incidents, and the sender can distinguish queued, relayed, and delivered alerts.</p>
+    </li>
+    <li>
+      <h2>Secure and prepare for deployment</h2>
+      <p>Enable gateway certificate validation, verify Supabase access rules and operator roles, and check local radio rules before outdoor tests. Prepare a signed Android build, dashboard deployment, and monitoring for stuck alerts and offline gateways.</p>
+      <p><strong>Done when:</strong> Security checks pass and another team member can deploy and operate staging from the instructions.</p>
+    </li>
+    <li>
+      <h2>Run a controlled field pilot</h2>
+      <p>Agree on pass criteria in advance. Send clearly labeled test alerts with a small team and measure delivery rate, time to dashboard, and radio coverage. Keep a separate emergency channel available.</p>
+      <p><strong>Done when:</strong> The team can use measured results to decide whether to expand the pilot or fix specific gaps.</p>
+    </li>
+  </ol>
+  <aside>
+    <h2>Issues to resolve before the pilot</h2>
+    <p>The <a href="mobile/README.md">mobile README</a> says 868/915 MHz, but the firmware uses 433 MHz. Align the documentation with the target hardware. The <a href="firmware/sorynth_node2_gateway/sorynth_node2_gateway.ino">gateway</a> disables TLS certificate validation; enable it before using real SOS data.</p>
+  </aside>
+  <aside class="baseline">
+    <h2>First task</h2>
+    <p>Send one guest SOS from a real Android phone to the staging dashboard, record its incident ID, and verify that the operator’s acknowledgement reaches the phone.</p>
+  </aside>
+</main>
+</body>
+</html>

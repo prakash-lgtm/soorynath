@@ -533,7 +533,6 @@ BEGIN
                AND NEW.emergency_type = OLD.emergency_type
                AND NEW.latitude = OLD.latitude
                AND NEW.longitude = OLD.longitude
-               AND NEW.priority = OLD.priority
                AND NEW.assigned_team_id IS NOT DISTINCT FROM OLD.assigned_team_id
                AND NEW.acknowledged_at IS NOT DISTINCT FROM OLD.acknowledged_at
                AND NEW.resolved_at IS NOT DISTINCT FROM OLD.resolved_at
@@ -569,11 +568,6 @@ BEGIN
        OR NEW.communication_method IS DISTINCT FROM OLD.communication_method
     THEN
         RAISE EXCEPTION 'Security Policy Violation: Operators are not authorized to modify distress telemetry, coordinates, or victim identity.';
-    END IF;
-
-    -- Protected priority rating
-    IF NEW.priority IS DISTINCT FROM OLD.priority THEN
-        RAISE EXCEPTION 'Security Policy Violation: Emergency distress priority is immutable for operators.';
     END IF;
 
     -- Protected timestamps: cannot forge or alter lifecycle timestamps once recorded

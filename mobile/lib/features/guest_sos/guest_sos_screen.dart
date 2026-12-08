@@ -62,10 +62,11 @@ class _GuestSosScreenState extends ConsumerState<GuestSosScreen> {
 
     try {
       final gpsState = ref.read(gpsNotifierProvider).value;
-      final bool hasGps = gpsState?.isSuccess == true;
-      final double lat = hasGps ? gpsState!.latitude : 0.0;
-      final double lng = hasGps ? gpsState!.longitude : 0.0;
-      final double? acc = hasGps ? gpsState!.accuracy : null;
+      final bool hasGps = gpsState?.isSuccess == true &&
+          (gpsState!.latitude != 0.0 || gpsState.longitude != 0.0);
+      final double lat = hasGps ? gpsState.latitude : 0.0;
+      final double lng = hasGps ? gpsState.longitude : 0.0;
+      final double? acc = hasGps ? gpsState.accuracy : null;
 
       final storage = ref.read(offlineStorageServiceProvider);
       final guestId = storage.getOrCreateGuestId();
@@ -94,7 +95,7 @@ class _GuestSosScreenState extends ConsumerState<GuestSosScreen> {
         isGuest: true,
       );
 
-      context.push(AppRoutes.sosSending, extra: emergency).then((_) {
+      context.push(AppRoutes.sosSending, extra: emergency).whenComplete(() {
         if (mounted) {
           setState(() {
             _isDispatching = false;
@@ -327,6 +328,11 @@ class _GuestSosScreenState extends ConsumerState<GuestSosScreen> {
                 ),
               ),
 
+              const SizedBox(height: 12),
+
+              // Nearby Node 2 Gateway BLE Relay Control
+              const GatewayRelayBar(),
+
               const SizedBox(height: 20),
 
               // Emergency Type Selection
@@ -511,72 +517,96 @@ class _GuestSosScreenState extends ConsumerState<GuestSosScreen> {
       child: gpsAsync.when(
         data: (gps) {
           final isSuccess = gps.isSuccess;
-          return Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: isSuccess
-                      ? AppColors.primaryBlue.withValues(alpha: 0.1)
-                      : AppColors.warningYellow.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
+          final headline = isSuccess
+              ? gps.qualityBadgeLabel
+              : (gps.isPermissionDenied
+                  ? 'Location Permission Needed'
+                  : (gps.isServiceDisabled
+                      ? 'GPS / Location Is Turned Off'
+                      : 'Searching for GPS Fix...'));
+          final subtext = isSuccess
+              ? '${gps.latitude.toStringAsFixed(5)}, ${gps.longitude.toStringAsFixed(5)} (±${gps.accuracy.round()}m)'
+              : (gps.isPermissionDenied
+                  ? 'Tap here to allow Location so rescuers can find you'
+                  : (gps.isServiceDisabled
+                      ? 'Tap here to turn ON Location Services'
+                      : 'Ensure device location services are turned on'));
+
+          return InkWell(
+            onTap: isSuccess
+                ? null
+                : () => ref
+                    .read(gpsNotifierProvider.notifier)
+                    .requestPermissionAndRefresh(),
+            borderRadius: BorderRadius.circular(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: isSuccess
+                        ? AppColors.primaryBlue.withValues(alpha: 0.1)
+                        : AppColors.warningYellow.withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isSuccess
+                        ? Icons.location_on_rounded
+                        : Icons.location_searching_rounded,
+                    color: isSuccess
+                        ? AppColors.primaryBlue
+                        : AppColors.warningYellow,
+                    size: 24,
+                  ),
                 ),
-                child: Icon(
-                  isSuccess
-                      ? Icons.location_on_rounded
-                      : Icons.location_searching_rounded,
-                  color: isSuccess
-                      ? AppColors.primaryBlue
-                      : AppColors.warningYellow,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isSuccess ? gps.qualityBadgeLabel : 'Searching for GPS Fix...',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: primaryTextColor,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      isSuccess
-                          ? '${gps.latitude.toStringAsFixed(5)}, ${gps.longitude.toStringAsFixed(5)} (±${gps.accuracy.round()}m)'
-                          : 'Ensure device location services are turned on',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: secondaryTextColor,
-                      ),
-                    ),
-                    if (isSuccess && gps.quality == GpsQuality.approximate) ...[
-                      const SizedBox(height: 4),
-                      const Text(
-                        '⚠️ Approximate location fix (>30m). High-accuracy satellite lock acquiring.',
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.warningYellow,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: primaryTextColor,
                         ),
                       ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtext,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: secondaryTextColor,
+                        ),
+                      ),
+                      if (isSuccess && gps.quality == GpsQuality.approximate) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          '⚠️ Approximate location fix (>30m). High-accuracy satellite lock acquiring.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.warningYellow,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh_rounded, color: AppColors.primaryBlue),
-                tooltip: 'Refresh Location',
-                onPressed: () {
-                  ref.read(gpsNotifierProvider.notifier).refreshLocation();
-                },
-              ),
-            ],
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded,
+                      color: AppColors.primaryBlue),
+                  tooltip: 'Refresh Location',
+                  onPressed: () {
+                    ref
+                        .read(gpsNotifierProvider.notifier)
+                        .requestPermissionAndRefresh();
+                  },
+                ),
+              ],
+            ),
           );
         },
         loading: () => Row(

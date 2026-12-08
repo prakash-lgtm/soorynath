@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../constants/app_constants.dart';
 import '../../data/models/emergency_model.dart';
 import '../../data/models/user_profile.dart';
 import '../../data/repositories/emergency_repository.dart';
+import '../../data/services/ble_mesh_peripheral_service.dart';
 import '../../data/services/bluetooth_service.dart';
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/gps_service.dart';
@@ -86,12 +89,52 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
   final bluetooth = ref.watch(bluetoothServiceProvider);
   final connectivity = ref.watch(connectivityServiceProvider);
   final storage = ref.watch(offlineStorageServiceProvider);
+  final gps = ref.watch(gpsServiceProvider);
 
-  final repo = EmergencyRepository(
+  final isLiveRuntime =
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
+  late final EmergencyRepository repo;
+  late final BleMeshPeripheralService bleMeshPeripheral;
+  bleMeshPeripheral = BleMeshPeripheralService(
+    peerId: storage.getOrCreatePeerNodeId(),
+    isAlreadyDelivered: (id) => storage.isEmergencyMarkedDelivered(id),
+    onInboundEmergency: (packet) => repo.handleInboundBleMeshEmergency(packet),
+    onProvidePendingRelayItems: () => storage
+        .getRelayTransitQueue()
+        .where((e) => !storage.isEmergencyMarkedDelivered(e.emergencyId))
+        .toList(),
+    onRelayAcked: (emergencyId) async {
+      await storage.markEmergencyIdDelivered(emergencyId);
+      await storage.removeRelayTransitItem(emergencyId);
+      final local = storage.getEmergencyById(emergencyId);
+      if (local != null && !local.isServerConfirmed) {
+        final synced = local.copyWith(
+          status: EmergencyStatus.uploadedToServer,
+          wasQueuedOffline: true,
+        );
+        await storage.saveEmergency(synced);
+        if (storage.getActiveEmergencyId() == emergencyId) {
+          await storage.clearActiveEmergency();
+        }
+        repo.onEmergencyUpdatedIfAny(synced);
+      }
+      final online = await connectivity.checkActualInternetReachability();
+      await bleMeshPeripheral.updateState(
+        isOnline: online,
+        pendingCount: storage.getRelayTransitQueue().length,
+      );
+    },
+  );
+
+  repo = EmergencyRepository(
     supabaseService: supabase,
     bluetoothService: bluetooth,
     connectivityService: connectivity,
     storageService: storage,
+    gpsService: gps,
+    bleMeshPeripheral: bleMeshPeripheral,
+    enablePeriodicGatewayBridge: isLiveRuntime,
   );
   ref.onDispose(() => repo.dispose());
   return repo;
@@ -103,19 +146,100 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
 
 class GpsNotifier extends StateNotifier<AsyncValue<GpsResult>> {
   final GpsService _gpsService;
+  StreamSubscription<dynamic>? _posSub;
+  Timer? _retryTimer;
 
   GpsNotifier(this._gpsService) : super(const AsyncValue.loading()) {
-    refreshLocation();
+    refreshLocation(promptPermission: false);
   }
 
-  Future<void> refreshLocation() async {
-    state = const AsyncValue.loading();
-    try {
-      final result = await _gpsService.getCurrentLocation();
-      state = AsyncValue.data(result);
-    } catch (e, st) {
-      state = AsyncValue.error(e, st);
+  Future<void> refreshLocation({bool promptPermission = false}) async {
+    final bool isTestRuntime =
+        !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+    if (isTestRuntime) {
+      try {
+        final result = await _gpsService.getCurrentLocation();
+        if (!mounted) return;
+        state = AsyncValue.data(result);
+      } catch (e, st) {
+        if (!mounted) return;
+        if (state.value?.isSuccess != true) {
+          state = AsyncValue.error(e, st);
+        }
+      }
+      return;
     }
+
+    // Preserve previous valid coordinates while refreshing so SOS never sees null
+    final hadValidFix = state.value?.isSuccess == true;
+    if (!hadValidFix) {
+      final cached = await _gpsService.getCachedLastKnownGps();
+      if (cached != null && mounted) {
+        state = AsyncValue.data(cached);
+      } else if (mounted) {
+        state = const AsyncValue.loading();
+      }
+    }
+    try {
+      final result = promptPermission
+          ? await _gpsService.getCurrentLocation()
+          : await _gpsService.getCurrentLocationWithoutPrompt();
+      if (!mounted) return;
+      state = AsyncValue.data(result);
+      if (result.isSuccess) {
+        _startLiveTrackingIfLiveRuntime();
+      } else {
+        _retryTimer?.cancel();
+        _retryTimer = Timer(
+          const Duration(seconds: 4),
+          () => unawaited(refreshLocation(promptPermission: false)),
+        );
+      }
+    } catch (e, st) {
+      if (!mounted) return;
+      if (!hadValidFix) {
+        state = AsyncValue.error(e, st);
+      }
+    }
+  }
+
+  Future<void> requestPermissionAndRefresh() async {
+    final current = state.value;
+    if (current != null && current.isServiceDisabled) {
+      await _gpsService.openLocationSettings();
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+    await refreshLocation(promptPermission: true);
+  }
+
+  void _startLiveTrackingIfLiveRuntime() {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (_posSub != null) return;
+    try {
+      _posSub = _gpsService.getPositionStream().listen(
+        (pos) {
+          if (!mounted) return;
+          if (pos.latitude != 0.0 || pos.longitude != 0.0) {
+            unawaited(
+              _gpsService.persistGpsFix(
+                pos.latitude,
+                pos.longitude,
+                pos.accuracy,
+              ),
+            );
+            state = AsyncValue.data(GpsResult.success(pos));
+          }
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    _posSub?.cancel();
+    super.dispose();
   }
 }
 

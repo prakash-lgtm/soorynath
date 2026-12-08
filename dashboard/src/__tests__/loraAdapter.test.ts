@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { LoraAdapter } from '../services/loraAdapter';
 import { LoraService } from '../services/loraService';
-import type { RelayLog } from '../types';
+import type { Emergency, RelayLog } from '../types';
 
 describe('LoraAdapter - Modular LoRa Hardware Interface & Genuine Telemetry', () => {
   describe('Live Hardware Mode (Awaiting Gateway)', () => {
@@ -72,6 +72,35 @@ describe('LoraAdapter - Modular LoRa Hardware Interface & Genuine Telemetry', ()
       expect(packet.source).toBe('LIVE_HARDWARE');
       expect(packet.isSimulated).toBe(false);
       expect(packet.nodeId).toBe('ESP32_FIELD_NODE');
+    });
+
+    it('derives active LoRa and Phone BLE mesh nodes from relayed emergencies when relay_logs is empty', () => {
+      const nowIso = new Date().toISOString();
+      const emergencies: Emergency[] = [
+        {
+          id: 'em-mesh-1',
+          emergency_code: 'SOR111222',
+          is_guest: true,
+          emergency_type: 'MEDICAL',
+          latitude: 12.91,
+          longitude: 74.85,
+          communication_method: 'LORA_RELAY',
+          status: 'DELIVERED',
+          hop_count: 2,
+          relay_path: ['PH_A1B2', 'GW_4B70'],
+          created_at: nowIso,
+          updated_at: nowIso,
+        },
+      ];
+
+      const result = LoraAdapter.analyze([], emergencies);
+      expect(result.isHardwarePending).toBe(false);
+      expect(result.gatewayConnected).toBe(true);
+      expect(result.activeNodesCount).toBe(2);
+      expect(result.nodes.map((n) => n.nodeId)).toEqual(
+        expect.arrayContaining(['PH_A1B2', 'GW_4B70'])
+      );
+      expect(result.gatewayReport.frequencyMhz).toBe(433);
     });
   });
 

@@ -1,9 +1,11 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
-import type { Emergency, RescueTeam, KpiStats, EmergencyStatus, EmergencyFilterOptions } from '../types';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import type { Emergency, RescueTeam, KpiStats, EmergencyStatus, EmergencyFilterOptions, RelayLog } from '../types';
 import { EmergencyService } from '../services/emergencyService';
 import { RescueTeamService } from '../services/rescueTeamService';
 import { LoraService, type LoraNetworkStatus } from '../services/loraService';
 import { LoraAdapter } from '../services/loraAdapter';
+import { sosSoundService, shouldEnableSoundDefault } from '../services/sosSoundService';
+import { useAuth } from './AuthContext';
 
 interface EmergencyContextType {
   emergencies: Emergency[];
@@ -17,7 +19,12 @@ interface EmergencyContextType {
   selectedEmergency: Emergency | null;
   filters: EmergencyFilterOptions;
   soundAlertEnabled: boolean;
+  isAlarmPlaying: boolean;
+  isAudioBlocked: boolean;
   setSoundAlertEnabled: (enabled: boolean) => void;
+  triggerTestAlarm: () => Promise<boolean>;
+  stopAlarm: () => void;
+  unlockAudio: () => Promise<boolean>;
   setSelectedEmergency: (emergency: Emergency | null) => void;
   setFilters: React.Dispatch<React.SetStateAction<EmergencyFilterOptions>>;
   updateEmergencyStatus: (id: string, status: EmergencyStatus, note?: string, teamId?: string) => Promise<boolean>;
@@ -36,36 +43,8 @@ const defaultFilters: EmergencyFilterOptions = {
 
 const EmergencyContext = createContext<EmergencyContextType | undefined>(undefined);
 
-// Web Audio API emergency alert sound generator
-const playTacticalAlarm = () => {
-  try {
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-
-    // Oscillators for tactical two-tone emergency chime
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(880, ctx.currentTime); // A5
-    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.15); // D6
-    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.3);
-
-    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start();
-    osc.stop(ctx.currentTime + 0.5);
-  } catch (e) {
-    console.debug('Audio play blocked or unavailable:', e);
-  }
-};
-
 export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, systemRole } = useAuth();
   const [emergencies, setEmergencies] = useState<Emergency[]>([]);
   const [rescueTeams, setRescueTeams] = useState<RescueTeam[]>([]);
   const [loraStatus, setLoraStatus] = useState<LoraNetworkStatus>({
@@ -84,21 +63,72 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [selectedEmergency, setSelectedEmergency] = useState<Emergency | null>(null);
   const [filters, setFilters] = useState<EmergencyFilterOptions>(defaultFilters);
   const [soundAlertEnabled, setSoundAlertEnabled] = useState<boolean>(() => {
-    return localStorage.getItem('sorynth_sound_enabled') === 'true';
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('sorynth_sound_enabled') : null;
+      return shouldEnableSoundDefault(saved);
+    } catch {
+      return true;
+    }
   });
+  const [soundPlaybackState, setSoundPlaybackState] = useState(() => sosSoundService.getState());
+  const soundAlertRef = useRef<boolean>(soundAlertEnabled);
+  const relayLogsRef = useRef<RelayLog[]>([]);
+  const emergenciesRef = useRef<Emergency[]>([]);
+
+  useEffect(() => {
+    const unsubSound = sosSoundService.subscribe(() => {
+      setSoundPlaybackState(sosSoundService.getState());
+    });
+    const unsubUnlock = sosSoundService.initAutoUnlock();
+    return () => {
+      unsubSound();
+      unsubUnlock();
+      sosSoundService.stop();
+    };
+  }, []);
 
   const handleSetSoundAlert = (enabled: boolean) => {
     setSoundAlertEnabled(enabled);
-    localStorage.setItem('sorynth_sound_enabled', enabled ? 'true' : 'false');
+    soundAlertRef.current = enabled;
+    if (!enabled) {
+      sosSoundService.stop();
+    } else {
+      void sosSoundService.unlock();
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('sorynth_sound_enabled', enabled ? 'true' : 'false');
+      }
+    } catch {
+      // Ignore storage failure
+    }
   };
+
+  const triggerTestAlarm = useCallback(async (): Promise<boolean> => {
+    return sosSoundService.play();
+  }, []);
+
+  const stopAlarm = useCallback((): void => {
+    sosSoundService.stop();
+  }, []);
+
+  const unlockAudio = useCallback(async (): Promise<boolean> => {
+    return sosSoundService.unlock();
+  }, []);
 
   const loadData = useCallback(async () => {
     await Promise.resolve();
+    if (!user) {
+      setIsLoading(false);
+      setErrorMessage(null);
+      return;
+    }
     setIsLoading(true);
     setErrorMessage(null);
     try {
       // 1. Fetch genuine emergencies from Supabase
       const fetchedEmergencies = await EmergencyService.getEmergencies();
+      emergenciesRef.current = fetchedEmergencies;
       setEmergencies(fetchedEmergencies);
       setIsBackendConnected(true);
 
@@ -106,9 +136,10 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const fetchedTeams = await RescueTeamService.getRescueTeams();
       setRescueTeams(fetchedTeams);
 
-      // 3. Fetch LoRa relay logs and analyze network state via genuine LoraAdapter
+      // 3. Fetch LoRa relay logs and analyze network state via genuine LoraAdapter + mesh emergencies
       const logs = await LoraService.getRelayLogs();
-      const analyzed = LoraAdapter.analyze(logs);
+      relayLogsRef.current = logs;
+      const analyzed = LoraAdapter.analyze(logs, fetchedEmergencies);
       setLoraStatus({
         ...analyzed,
         recentLogs: logs,
@@ -132,29 +163,62 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
+    if (!user) {
+      sosSoundService.stop();
+      setEmergencies([]);
+      setRescueTeams([]);
+      setSelectedEmergency(null);
+      setErrorMessage(null);
+      setIsLoading(false);
+      return;
+    }
+
     loadData();
 
     // Realtime subscriptions
+    const syncLoraFromRefs = (logs: RelayLog[], list: Emergency[]) => {
+      const analyzed = LoraAdapter.analyze(logs, list);
+      setLoraStatus({
+        ...analyzed,
+        recentLogs: logs,
+      });
+    };
+
     const unsubscribeEmergencies = EmergencyService.subscribeToEmergencies(
       (newEmergency) => {
-        setEmergencies((prev) => [newEmergency, ...prev]);
-        if (soundAlertEnabled) {
-          playTacticalAlarm();
+        setEmergencies((prev) => {
+          const next = prev.some((item) => item.id === newEmergency.id)
+            ? prev
+            : [newEmergency, ...prev];
+          emergenciesRef.current = next;
+          syncLoraFromRefs(relayLogsRef.current, next);
+          return next;
+        });
+        if (soundAlertRef.current) {
+          void sosSoundService.play();
         }
       },
       (updatedEmergency) => {
-        setEmergencies((prev) =>
-          prev.map((e) => (e.id === updatedEmergency.id ? updatedEmergency : e))
-        );
+        setEmergencies((prev) => {
+          const next = prev.map((e) => (e.id === updatedEmergency.id ? updatedEmergency : e));
+          emergenciesRef.current = next;
+          syncLoraFromRefs(relayLogsRef.current, next);
+          return next;
+        });
         setSelectedEmergency((current) =>
           current && current.id === updatedEmergency.id ? updatedEmergency : current
         );
       },
       (deletedId) => {
-        setEmergencies((prev) => prev.filter((e) => e.id !== deletedId));
+        setEmergencies((prev) => {
+          const next = prev.filter((e) => e.id !== deletedId);
+          emergenciesRef.current = next;
+          syncLoraFromRefs(relayLogsRef.current, next);
+          return next;
+        });
         setSelectedEmergency((current) => (current && current.id === deletedId ? null : current));
       }
     );
@@ -165,11 +229,8 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const unsubscribeLogs = LoraService.subscribeToRelayLogs(() => {
       LoraService.getRelayLogs().then((logs) => {
-        const analyzed = LoraAdapter.analyze(logs);
-        setLoraStatus({
-          ...analyzed,
-          recentLogs: logs,
-        });
+        relayLogsRef.current = logs;
+        syncLoraFromRefs(logs, emergenciesRef.current);
       });
     });
 
@@ -178,7 +239,7 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       unsubscribeTeams();
       unsubscribeLogs();
     };
-  }, [loadData, soundAlertEnabled]);
+  }, [user, systemRole, loadData]);
 
   // Status updates
   const updateEmergencyStatus = async (
@@ -190,8 +251,28 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     try {
       const success = await EmergencyService.updateStatus(id, status, note, teamId);
       if (success) {
+        const nowIso = new Date().toISOString();
         setEmergencies((prev) =>
-          prev.map((e) => (e.id === id ? { ...e, status, updated_at: new Date().toISOString() } : e))
+          prev.map((e) =>
+            e.id === id
+              ? {
+                  ...e,
+                  status,
+                  ...(teamId ? { assigned_team_id: teamId } : {}),
+                  updated_at: nowIso,
+                }
+              : e
+          )
+        );
+        setSelectedEmergency((current) =>
+          current && current.id === id
+            ? {
+                ...current,
+                status,
+                ...(teamId ? { assigned_team_id: teamId } : {}),
+                updated_at: nowIso,
+              }
+            : current
         );
         return true;
       }
@@ -207,8 +288,19 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     try {
       const success = await EmergencyService.assignTeam(emergencyId, teamId, note);
       if (success) {
+        const nowIso = new Date().toISOString();
+        const assignedTeamObj = rescueTeams.find((t) => t.id === teamId) || null;
         setEmergencies((prev) =>
-          prev.map((e) => (e.id === emergencyId ? { ...e, assigned_team_id: teamId, status: 'IN_ACTION' } : e))
+          prev.map((e) =>
+            e.id === emergencyId
+              ? { ...e, assigned_team_id: teamId, assigned_team: assignedTeamObj, status: 'IN_ACTION', updated_at: nowIso }
+              : e
+          )
+        );
+        setSelectedEmergency((current) =>
+          current && current.id === emergencyId
+            ? { ...current, assigned_team_id: teamId, assigned_team: assignedTeamObj, status: 'IN_ACTION', updated_at: nowIso }
+            : current
         );
         return true;
       }
@@ -297,7 +389,12 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         selectedEmergency,
         filters,
         soundAlertEnabled,
+        isAlarmPlaying: soundPlaybackState.isPlaying,
+        isAudioBlocked: soundPlaybackState.isAutoplayBlocked,
         setSoundAlertEnabled: handleSetSoundAlert,
+        triggerTestAlarm,
+        stopAlarm,
+        unlockAudio,
         setSelectedEmergency,
         setFilters,
         updateEmergencyStatus,

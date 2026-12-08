@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/providers/app_providers.dart';
 import 'connectivity_service.dart';
+import 'gps_service.dart';
 
 enum ServiceReadinessStatus {
   ready,
@@ -254,10 +255,13 @@ class DeviceReadinessService {
   // ---------------------------------------------------------------------------
 
   Future<void> requestBluetoothPermission() async {
-    await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-    ].request();
+    await GpsService.runSerializedPermission(() {
+      return [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.bluetoothAdvertise,
+      ].request();
+    });
   }
 
   Future<void> enableBluetooth() async {
@@ -270,7 +274,9 @@ class DeviceReadinessService {
   }
 
   Future<void> requestLocationPermission() async {
-    await Geolocator.requestPermission();
+    await GpsService.runSerializedPermission(
+      () => Geolocator.requestPermission(),
+    );
   }
 
   Future<void> openLocationSettings() async {

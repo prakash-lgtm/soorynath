@@ -53,7 +53,7 @@ class ConnectivityBanner extends ConsumerWidget {
 
           const SizedBox(width: 8),
 
-          // GPS Indicator
+          // GPS Indicator (tap to request permission / enable location / refresh)
           _buildPill(
             icon: hasGps ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded,
             label: hasGps
@@ -62,10 +62,19 @@ class ConnectivityBanner extends ConsumerWidget {
                         ? 'GPS ±${gpsState.value!.accuracy.round()}m'
                         : 'Approx ±${gpsState.value!.accuracy.round()}m')
                     : 'GPS Locked')
-                : 'Locating...',
+                : (gpsState.value?.isPermissionDenied == true
+                    ? 'Allow GPS'
+                    : (gpsState.value?.isServiceDisabled == true
+                        ? 'GPS Off'
+                        : 'Locating...')),
             color: hasGps
-                ? (gpsState.value?.isAccurate == true ? AppColors.primaryBlue : AppColors.secondaryBlue)
+                ? (gpsState.value?.isAccurate == true
+                    ? AppColors.primaryBlue
+                    : AppColors.secondaryBlue)
                 : AppColors.warningYellow,
+            onTap: () => ref
+                .read(gpsNotifierProvider.notifier)
+                .requestPermissionAndRefresh(),
           ),
 
           const SizedBox(width: 8),
@@ -85,32 +94,37 @@ class ConnectivityBanner extends ConsumerWidget {
     required IconData icon,
     required String label,
     required Color color,
+    VoidCallback? onTap,
   }) {
     return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: color,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
-                overflow: TextOverflow.ellipsis,
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

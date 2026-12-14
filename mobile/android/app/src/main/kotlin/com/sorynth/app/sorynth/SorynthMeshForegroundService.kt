@@ -74,6 +74,8 @@ class SorynthMeshForegroundService : Service() {
         private const val NOTIF_ID = 4109
 
         private val SERVICE_UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        // 16-bit Service Data UUID (2 bytes) keeps ScanResponse <= 19 bytes (well within 31-byte BLE cap)
+        private val SCAN_RESP_UUID = UUID.fromString("00006E40-0000-1000-8000-00805F9B34FB")
         private val RX_CHAR_UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
         private val TX_CHAR_UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
@@ -214,6 +216,8 @@ class SorynthMeshForegroundService : Service() {
     private var advertiser: BluetoothLeAdvertiser? = null
     @Volatile
     private var isAdvertising = false
+    @Volatile
+    private var advFallbackAttempted = false
 
     @Volatile
     private var currentPeerId = "PH_0000"
@@ -466,10 +470,17 @@ class SorynthMeshForegroundService : Service() {
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             isAdvertising = true
+            advFallbackAttempted = false
         }
 
         override fun onStartFailure(errorCode: Int) {
             isAdvertising = false
+            if (!advFallbackAttempted &&
+                (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE || errorCode == ADVERTISE_FAILED_INTERNAL_ERROR)
+            ) {
+                advFallbackAttempted = true
+                mainHandler.postDelayed({ startPrimaryOnlyAdvertisingFallback() }, 180L)
+            }
         }
     }
 
@@ -661,37 +672,53 @@ class SorynthMeshForegroundService : Service() {
         }
     }
 
-    private fun restartAdvertisingOnly(): Boolean {
+    private fun buildAdvertiseSettings(): AdvertiseSettings = AdvertiseSettings.Builder()
+        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+        .setConnectable(true)
+        .setTimeout(0)
+        .build()
+
+    private fun buildPrimaryAdvData(): AdvertiseData {
+        val onlineByte: Byte = if (currentIsOnline) 1 else 0
+        val pendingCount = maxOf(uiPendingCount, nativeQueueSize()).coerceIn(0, 255).toByte()
+        val mfgData = byteArrayOf(0x50, 0x48, onlineByte, pendingCount)
+
+        return AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
+            .addServiceUuid(ParcelUuid(SERVICE_UUID))
+            .addManufacturerData(MANUFACTURER_ID, mfgData)
+            .build()
+    }
+
+    private fun startPrimaryOnlyAdvertisingFallback(): Boolean {
         val adv = advertiser ?: return false
         return try {
             try { adv.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
+            adv.startAdvertising(buildAdvertiseSettings(), buildPrimaryAdvData(), advertiseCallback)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
 
-            val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                .setConnectable(true)
-                .setTimeout(0)
-                .build()
-
-            val onlineByte: Byte = if (currentIsOnline) 1 else 0
-            val pendingCount = maxOf(uiPendingCount, nativeQueueSize()).coerceIn(0, 255).toByte()
-            val mfgData = byteArrayOf(0x50, 0x48, onlineByte, pendingCount)
-
-            val advData = AdvertiseData.Builder()
-                .setIncludeDeviceName(false)
-                .setIncludeTxPowerLevel(false)
-                .addServiceUuid(ParcelUuid(SERVICE_UUID))
-                .addManufacturerData(MANUFACTURER_ID, mfgData)
-                .build()
+    private fun restartAdvertisingOnly(): Boolean {
+        val adv = advertiser ?: return false
+        return try {
+            advFallbackAttempted = false
+            try { adv.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
 
             val scanRespTag = "SORYNTH-$currentPeerId".take(20).toByteArray(StandardCharsets.UTF_8)
             val scanResp = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
                 .setIncludeTxPowerLevel(false)
-                .addServiceData(ParcelUuid(SERVICE_UUID), scanRespTag)
+                .addServiceData(ParcelUuid(SCAN_RESP_UUID), scanRespTag)
                 .build()
 
-            adv.startAdvertising(settings, advData, scanResp, advertiseCallback)
+            adv.startAdvertising(buildAdvertiseSettings(), buildPrimaryAdvData(), scanResp, advertiseCallback)
             true
         } catch (_: SecurityException) {
             false
@@ -746,16 +773,16 @@ class SorynthMeshForegroundService : Service() {
         val dev = connectedDevices[addr] ?: return
         if (notifyInFlight[addr] == true) return
 
-        val q = notifyQueues[addr] ?: return
-        val next = q.poll() ?: return
-        notifyInFlight[addr] = true
-
         val watchdog = Runnable {
             notifyInFlight[addr] = false
             pumpNextNotification(addr)
         }
+        val q = notifyQueues[addr] ?: return
+        val next = q.peek() ?: return
+        notifyInFlight[addr] = true
+
         notifyWatchdogs[addr] = watchdog
-        mainHandler.postDelayed(watchdog, 1200L)
+        mainHandler.postDelayed(watchdog, 600L)
 
         val ok = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -771,7 +798,9 @@ class SorynthMeshForegroundService : Service() {
             false
         }
 
-        if (!ok) {
+        if (ok) {
+            q.poll()
+        } else {
             notifyWatchdogs.remove(addr)?.let { mainHandler.removeCallbacks(it) }
             notifyInFlight[addr] = false
             mainHandler.postDelayed({ pumpNextNotification(addr) }, 35L)
@@ -788,8 +817,14 @@ class SorynthMeshForegroundService : Service() {
     }
 
     private fun dispatchIncomingPayload(addr: String, rawPayload: String) {
+        val trimmed = rawPayload.trim()
         val listener = uiEventListener
-        if (listener != null) {
+        // Keep #RELAY_SYNC / #RELAY_ACK# synced with Dart's UI transit queue when UI is open,
+        // while handling all incoming #SORYNTH# SOS chunks directly in the foreground service thread
+        // so chunk ACKs return in < 5ms even if the receiver UI is paused, locked, or throttled.
+        val isRelayPullControl = trimmed.equals("#RELAY_SYNC", ignoreCase = true) ||
+            trimmed.startsWith("#RELAY_ACK#")
+        if (listener != null && isRelayPullControl) {
             mainHandler.post {
                 listener.invoke(
                     mapOf(
@@ -802,7 +837,6 @@ class SorynthMeshForegroundService : Service() {
             }
             return
         }
-        // App UI is closed/not opened -> handle full mesh protocol headlessly in service!
         workerExecutor.execute {
             handleHeadlessFrame(addr, rawPayload)
         }
@@ -965,6 +999,7 @@ class SorynthMeshForegroundService : Service() {
             sendNotification(peerAddress, "#ACK#$msgId#BACKEND_DELIVERED#OK#$currentPeerId#$nextHops")
             updateNotificationText("Relayed SOS $msgId to cloud")
             applyRuntimeState(currentPeerId, true, uiPendingCount + nativeQueueSize())
+            notifyUiNativeSync(msgId, delivered = true)
             return
         }
 
@@ -972,6 +1007,20 @@ class SorynthMeshForegroundService : Service() {
         sendNotification(peerAddress, "#ACK#$msgId#RELAY_STORED#OK#$currentPeerId#$nextHops")
         updateNotificationText("Carrying ${nativeQueueSize()} offline SOS packet(s)")
         applyRuntimeState(currentPeerId, online, uiPendingCount + nativeQueueSize())
+        notifyUiNativeSync(msgId, delivered = false)
+    }
+
+    private fun notifyUiNativeSync(msgId: String, delivered: Boolean) {
+        val listener = uiEventListener ?: return
+        mainHandler.post {
+            listener.invoke(
+                mapOf(
+                    "type" to "native_sync",
+                    "emergencyId" to msgId,
+                    "delivered" to delivered
+                )
+            )
+        }
     }
 
     private fun getRelayLastKnownLocation(): Location? {

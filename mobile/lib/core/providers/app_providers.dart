@@ -125,6 +125,8 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
         pendingCount: storage.getRelayTransitQueue().length,
       );
     },
+    onNativeSync: (emergencyId, delivered) =>
+        repo.handleNativeMeshSync(emergencyId: emergencyId, delivered: delivered),
   );
 
   repo = EmergencyRepository(

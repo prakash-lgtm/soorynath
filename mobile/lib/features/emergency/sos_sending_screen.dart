@@ -416,7 +416,9 @@ class _SosSendingScreenState extends ConsumerState<SosSendingScreen> {
                                       ? AppColors.successGreen
                                       : (em.status == EmergencyStatus.gatewayReceived
                                           ? AppColors.secondaryBlue
-                                          : AppColors.textDark),
+                                          : (isDark
+                                              ? AppColors.warningYellow
+                                              : AppColors.textDark)),
                                 ),
                                 textAlign: TextAlign.center,
                               ),

@@ -1193,9 +1193,11 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
         }
         final frameOverhead = 24 + emergency.emergencyId.length;
         final maxAttPayload = max(20, mtuNow - 3);
-        final maxChunkBytes = mtuNow >= 100
-            ? max(16, min(90, maxAttPayload - frameOverhead))
-            : max(12, min(48, maxAttPayload - frameOverhead));
+        final maxChunkBytes = mtuNow >= 200
+            ? max(16, min(140, maxAttPayload - frameOverhead))
+            : (mtuNow >= 100
+                ? max(16, min(90, maxAttPayload - frameOverhead))
+                : max(12, min(48, maxAttPayload - frameOverhead)));
         final frames = SorynthBleProtocol.buildChunkFrames(
           emergency.emergencyId,
           payloadJson,
@@ -1321,6 +1323,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
 
         bool allChunksOk = true;
         int failedSeq = 1;
+        bool lastChunkCrcError = false;
         try {
           onProgress?.call(
               'Sending ${frames.length} CRC-16 BLE chunk(s) to $confirmedNode...');
@@ -1340,10 +1343,15 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
                 chunkOk = true;
                 break;
               }
+              bool timedOut = false;
               chunkOk = await c.future.timeout(
-                const Duration(milliseconds: 2200),
-                onTimeout: () => false,
+                const Duration(milliseconds: 3200),
+                onTimeout: () {
+                  timedOut = true;
+                  return false;
+                },
               );
+              lastChunkCrcError = !chunkOk && !timedOut;
               if (!chunkOk && attempt < 1) {
                 await Future.delayed(const Duration(milliseconds: 140));
               }
@@ -1397,8 +1405,9 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
             emergencyId: emergency.emergencyId,
             finalStatus: EmergencyStatus.queuedLocally,
             isSimulated: false,
-            message:
-                'BLE chunk $failedSeq/${frames.length} failed CRC/ACK verification.',
+            message: lastChunkCrcError
+                ? 'BLE chunk $failedSeq/${frames.length} failed CRC verification.'
+                : 'BLE chunk $failedSeq/${frames.length} timed out awaiting peer ACK.',
           );
         }
 

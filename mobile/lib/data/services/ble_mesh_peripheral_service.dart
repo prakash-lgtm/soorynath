@@ -43,6 +43,7 @@ class BleMeshPeripheralService {
       onInboundEmergency;
   final List<EmergencyModel> Function()? onProvidePendingRelayItems;
   final Future<void> Function(String emergencyId)? onRelayAcked;
+  final Future<void> Function(String emergencyId, bool delivered)? onNativeSync;
 
   StreamSubscription<dynamic>? _eventSub;
   final Map<String, _ReassemblySession> _sessions = {};
@@ -54,6 +55,7 @@ class BleMeshPeripheralService {
     this.onInboundEmergency,
     this.onProvidePendingRelayItems,
     this.onRelayAcked,
+    this.onNativeSync,
   });
 
   bool get isRunning => _isRunning;
@@ -158,6 +160,15 @@ class BleMeshPeripheralService {
 
     if (type == 'disconnected') {
       _sessions.remove(address);
+      return;
+    }
+
+    if (type == 'native_sync') {
+      final id = map['emergencyId']?.toString() ?? '';
+      final delivered = map['delivered'] == true;
+      if (onNativeSync != null) {
+        unawaited(onNativeSync!(id, delivered));
+      }
       return;
     }
 

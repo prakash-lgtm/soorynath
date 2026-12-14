@@ -147,6 +147,34 @@ class EmergencyRepository {
     }
   }
 
+  Future<void> handleNativeMeshSync({
+    required String emergencyId,
+    required bool delivered,
+  }) async {
+    await _drainNativeBackgroundQueue();
+    if (delivered && emergencyId.isNotEmpty) {
+      await _storageService.markEmergencyIdDelivered(emergencyId);
+      await _storageService.removeRelayTransitItem(emergencyId);
+      final local = _storageService.getEmergencyById(emergencyId);
+      if (local != null && !local.isServerConfirmed) {
+        final synced = local.copyWith(
+          status: EmergencyStatus.uploadedToServer,
+          wasQueuedOffline: true,
+        );
+        await _storageService.saveEmergency(synced);
+        if (_storageService.getActiveEmergencyId() == emergencyId) {
+          await _storageService.clearActiveEmergency();
+        }
+        _notifyEmergencyUpdated(synced);
+      }
+      if (!_relayBridgeController.isClosed) {
+        _relayBridgeController.add(1);
+      }
+    }
+    final online = await _connectivityService.checkActualInternetReachability();
+    await _syncPeripheralAdvertisementState(online);
+  }
+
   Future<void> _syncPeripheralAdvertisementState(bool isOnline) async {
     final peripheral = _bleMeshPeripheral;
     if (peripheral == null) return;
@@ -749,13 +777,13 @@ class EmergencyRepository {
           isFailed: true,
           isInProgress: false,
           detail:
-              'No physical SORYNTH ESP32 connected via BLE. Alert queued locally (PENDING HARDWARE TRANSMISSION).',
+              'No physical SORYNTH ESP32 connected via BLE (or nearby SORYNTH relay phone). Alert queued locally (PENDING HARDWARE TRANSMISSION) and will auto-relay.',
         );
         steps[5] = steps[5].copyWith(
           isFailed: true,
           isInProgress: false,
           detail:
-              'LoRa transmission halted: Waiting for physical ESP32 hardware transceiver.',
+              'LoRa transmission halted: Waiting for physical ESP32 hardware transceiver or nearby SORYNTH BLE phone.',
         );
         yield steps;
         return;

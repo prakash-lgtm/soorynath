@@ -45,7 +45,7 @@ export const RecentSosTable: React.FC<RecentSosTableProps> = ({ onSelectEmergenc
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-black/[0.06] dark:border-white/[0.08] text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-ios-secondary">
+              <tr className="border-b border-black/[0.06] dark:border-cyan-400/12 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">
                 <th className="py-2.5 pr-3">Code</th>
                 <th className="py-2.5 px-3">Type</th>
                 <th className="py-2.5 px-3">Status</th>

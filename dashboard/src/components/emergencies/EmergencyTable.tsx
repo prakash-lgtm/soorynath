@@ -21,7 +21,7 @@ export const EmergencyTable: React.FC<EmergencyTableProps> = ({
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="border-b border-black/[0.06] dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.03] text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-ios-secondary">
+            <tr className="border-b border-black/[0.06] dark:border-cyan-400/12 bg-slate-50/80 dark:bg-[#0b132b]/75 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">
               <th className="py-3 px-4">Incident Code</th>
               <th className="py-3 px-4">Category</th>
               <th className="py-3 px-4">Status</th>

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import { Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { SorynthLogo } from '../components/common/SorynthLogo';
 
 export const LoginPage: React.FC = () => {
   const { signIn, error: authError } = useAuth();
@@ -47,14 +48,14 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f5f5f7] relative overflow-hidden transition-colors duration-200">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[#f2f2f7] dark:bg-[#070d1a] text-[#1c1c1e] dark:text-[#f5f5f7] relative overflow-hidden transition-colors duration-200">
       {/* Top Floating Theme Switcher */}
       <div className="absolute top-5 right-5 z-20">
         <button
           onClick={toggleTheme}
           type="button"
           aria-label={isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-[#1c1c1e]/80 backdrop-blur-xl shadow-ios-pill text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white transition-all active:scale-95"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-black/[0.08] dark:border-cyan-400/20 bg-white/85 dark:bg-[#102438]/85 backdrop-blur-xl shadow-ios-pill text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white transition-all active:scale-95"
         >
           {isDark ? (
             <>
@@ -63,30 +64,32 @@ export const LoginPage: React.FC = () => {
             </>
           ) : (
             <>
-              <Moon className="w-3.5 h-3.5 text-indigo-500" />
+              <Moon className="w-3.5 h-3.5 text-sky-600" />
               <span>Dark Mode</span>
             </>
           )}
         </button>
       </div>
 
-      {/* Background ambient lighting */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[350px] bg-ios-blue/10 rounded-full blur-[120px] pointer-events-none" />
+      {/* Background ambient lighting (cyan & orange-amber tactical glow) */}
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[620px] h-[360px] bg-cyan-500/10 rounded-full blur-[130px] pointer-events-none" />
+      <div className="absolute bottom-1/4 left-1/3 w-[360px] h-[240px] bg-amber-500/10 rounded-full blur-[120px] pointer-events-none" />
 
-      {/* Apple Centered Card Surface */}
+      {/* Centered Command Card Surface */}
       <div className="relative w-full max-w-[440px] z-10">
-        <div className="p-8 sm:p-9 rounded-[28px] border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-[#161619] shadow-2xl transition-colors duration-200">
+        <div className="p-8 sm:p-9 rounded-[28px] border border-black/[0.08] dark:border-cyan-400/15 bg-white dark:bg-[#0b132b]/95 backdrop-blur-2xl shadow-2xl transition-colors duration-200">
           
           {/* Brand Header */}
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-[18px] bg-gradient-to-b from-[#2997ff] to-ios-blue text-white shadow-ios-pill mb-4">
-              <Shield className="w-7 h-7" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              SORYNTH CAD
+          <div className="flex flex-col items-center text-center mb-8">
+            <SorynthLogo size="lg" className="mb-4" />
+            <h1 className="text-2xl font-extrabold tracking-[0.16em] text-slate-900 dark:text-white">
+              SORYNTH
             </h1>
-            <p className="text-xs text-slate-500 dark:text-ios-secondary mt-1">
-              Rescue Command & Field Operator Portal
+            <p className="text-[11px] font-bold tracking-[0.2em] uppercase text-sky-600 dark:text-[#48cae4] mt-1">
+              SIGNAL BEYOND BOUNDARIES
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+              Rescue Command &amp; Field Operator Portal
             </p>
           </div>
 

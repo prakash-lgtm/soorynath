@@ -27,14 +27,14 @@ export const EmergencyFilterBar: React.FC = () => {
   return (
     <div className="glass-panel rounded-[20px] p-4 flex flex-wrap items-center gap-3">
       {/* Search box */}
-      <div className="relative flex-1 min-w-[220px]">
+      <div className="relative flex-1 min-w-[200px]">
         <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           type="text"
           value={filters.searchQuery}
           onChange={(e) => updateFilter('searchQuery', e.target.value)}
           placeholder="Search SOS code, name, phone, message..."
-          className="w-full pl-9 pr-3.5 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-ios-blue/40"
+          className="w-full pl-9 pr-3.5 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
         />
       </div>
 
@@ -42,7 +42,7 @@ export const EmergencyFilterBar: React.FC = () => {
       <select
         value={filters.status}
         onChange={(e) => updateFilter('status', e.target.value as EmergencyFilterOptions['status'])}
-        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 text-xs text-slate-800 dark:text-white focus:outline-none"
+        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
       >
         <option value="ALL">All Statuses</option>
         <option value="RECEIVED">Incoming / Received</option>
@@ -58,7 +58,7 @@ export const EmergencyFilterBar: React.FC = () => {
         onChange={(e) =>
           updateFilter('emergencyType', e.target.value as EmergencyFilterOptions['emergencyType'])
         }
-        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 text-xs text-slate-800 dark:text-white focus:outline-none"
+        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
       >
         <option value="ALL">All Categories</option>
         <option value="MEDICAL">Medical</option>
@@ -78,7 +78,7 @@ export const EmergencyFilterBar: React.FC = () => {
             e.target.value as EmergencyFilterOptions['communicationMethod']
           )
         }
-        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 text-xs text-slate-800 dark:text-white focus:outline-none"
+        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
       >
         <option value="ALL">All Channels</option>
         <option value="INTERNET">Internet</option>
@@ -91,7 +91,7 @@ export const EmergencyFilterBar: React.FC = () => {
       <select
         value={filters.sortBy}
         onChange={(e) => updateFilter('sortBy', e.target.value as EmergencyFilterOptions['sortBy'])}
-        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 text-xs text-slate-800 dark:text-white focus:outline-none"
+        className="px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
       >
         <option value="created_at_desc">Newest First</option>
         <option value="created_at_asc">Oldest First</option>

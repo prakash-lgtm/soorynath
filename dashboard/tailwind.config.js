@@ -59,6 +59,14 @@ export default {
           violet: '#bf5af2',
           cyan: '#64d2ff',
           slate: '#8e8e93',
+        },
+        sorynth: {
+          deep: '#070d1a',
+          navy: '#0b132b',
+          card: '#102438',
+          cyan: '#48cae4',
+          orange: '#ff7a00',
+          amber: '#f4b942',
         }
       },
       fontFamily: {

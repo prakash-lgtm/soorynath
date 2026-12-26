@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import manageOperatorsPageSource from '../pages/admin/ManageOperatorsPage.tsx?raw';
-import edgeFunctionSource from '../../supabase/functions/create-operator/index.ts?raw';
+import edgeFunctionSource from '../../../supabase/functions/create-operator/index.ts?raw';
 import deleteSqlSource from '../sql/admin_delete_operator_setup.sql?raw';
 import { OperatorService } from '../services/operatorService';
 import { supabase } from '../services/supabaseClient';
@@ -68,15 +68,14 @@ describe('SORYNTH – Permanent Operator Delete Feature', () => {
     });
 
     it('proves Edge Function strictly rejects self-deletion attempts', () => {
-      expect(edgeFunctionSource).toContain('if (user_id === callerUser.id)');
-      expect(edgeFunctionSource).toContain('You cannot delete your own active administrator account');
+      expect(edgeFunctionSource).toContain('targetUserId === caller.id');
+      expect(edgeFunctionSource).toContain('self-deletion attempted');
     });
 
     it('proves Edge Function protects Super Admin accounts from permanent deletion', () => {
-      expect(edgeFunctionSource).toContain('user_id === "b2ab7209-5bc9-4e21-91ea-d02f92ae40aa"');
-      expect(edgeFunctionSource).toContain('targetRoleUpper === "ADMIN"');
-      expect(edgeFunctionSource).toContain('targetRoleUpper === "SUPER_ADMIN"');
-      expect(edgeFunctionSource).toContain('Super Administrator accounts cannot be deleted');
+      expect(edgeFunctionSource).toContain("const PROTECTED_SUPER_ADMIN_UUID = 'b2ab7209-5bc9-4e21-91ea-d02f92ae40aa'");
+      expect(edgeFunctionSource).toContain('isProtectedSuperAdminTarget(targetUserId, targetOp)');
+      expect(edgeFunctionSource).toContain('Protected Super Administrator accounts cannot be deleted');
     });
 
     it('proves Database SQL RPC protects Super Admin accounts from deletion', () => {
@@ -96,9 +95,9 @@ describe('SORYNTH – Permanent Operator Delete Feature', () => {
     });
 
     it('proves Edge Function validates caller Authorization token and Super Admin clearance', () => {
-      expect(edgeFunctionSource).toContain('action === "delete_operator"');
-      expect(edgeFunctionSource).toContain('isCallerSuperAdmin');
-      expect(edgeFunctionSource).toContain('Access Denied: Only authenticated, active Super Administrators can manage operator accounts');
+      expect(edgeFunctionSource).toContain("action === 'delete_operator'");
+      expect(edgeFunctionSource).toContain('if (!isSuperAdmin)');
+      expect(edgeFunctionSource).toContain('Access Denied: Only Super Admin can delete accounts.');
     });
 
     it('proves Database SQL RPC enforces Super Admin check on p_admin_user_id', () => {
@@ -112,15 +111,15 @@ describe('SORYNTH – Permanent Operator Delete Feature', () => {
   // =========================================================================
   describe('4. Operational History Preservation (No Blind Cascading)', () => {
     it('proves Edge Function safely nullifies emergency_updates without deleting updates', () => {
-      expect(edgeFunctionSource).toContain('from("emergency_updates")');
+      expect(edgeFunctionSource).toContain("from('emergency_updates')");
       expect(edgeFunctionSource).toContain('update({ updated_by_user_id: null })');
-      expect(edgeFunctionSource).toContain('.eq("updated_by_user_id", user_id)');
+      expect(edgeFunctionSource).toContain(".eq('updated_by_user_id', targetUserId)");
     });
 
     it('proves Edge Function safely nullifies emergencies without deleting emergency records', () => {
-      expect(edgeFunctionSource).toContain('from("emergencies")');
+      expect(edgeFunctionSource).toContain("from('emergencies')");
       expect(edgeFunctionSource).toContain('update({ user_id: null })');
-      expect(edgeFunctionSource).toContain('.eq("user_id", user_id)');
+      expect(edgeFunctionSource).toContain(".eq('user_id', targetUserId)");
     });
 
     it('proves Database SQL migration safely nullifies emergency_updates and emergencies', () => {
@@ -226,10 +225,10 @@ describe('SORYNTH – Permanent Operator Delete Feature', () => {
   // =========================================================================
   describe('6. Immutable Audit Logging', () => {
     it('proves Edge Function writes an audit log recording who deleted the operator and when', () => {
-      expect(edgeFunctionSource).toContain('p_action: "OPERATOR_DELETED"');
-      expect(edgeFunctionSource).toContain('p_entity_type: "OPERATOR"');
-      expect(edgeFunctionSource).toContain('deleted_by_admin: callerUser.id');
-      expect(edgeFunctionSource).toContain('deleted_operator_id: user_id');
+      expect(edgeFunctionSource).toContain("p_action: 'OPERATOR_DELETED'");
+      expect(edgeFunctionSource).toContain("p_entity_type: 'OPERATOR'");
+      expect(edgeFunctionSource).toContain('deleted_by_admin: caller.id');
+      expect(edgeFunctionSource).toContain('deleted_operator_id: targetUserId');
     });
 
     it('proves Database SQL RPC records OPERATOR_DELETED audit event', () => {

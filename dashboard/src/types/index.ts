@@ -35,9 +35,87 @@ export type UiEmergencyStatus =
   | 'RESOLVED'       // RESOLVED
   | 'CANCELLED';     // CANCELLED, FAILED
 
-export type SystemRole = 'SUPER_ADMIN' | 'RESCUE_OPERATOR';
+export type SystemRole = 'SUPER_ADMIN' | 'DEPARTMENT' | 'RESCUE_OPERATOR';
 
 export type AccountStatus = 'ACTIVE' | 'INACTIVE';
+
+export type AvailabilityStatus = 'AVAILABLE' | 'ON_LEAVE' | 'UNAVAILABLE';
+
+export interface Department {
+  id: string;
+  department_code: string;
+  department_name: string;
+  description?: string | null;
+  head_user_id?: string | null;
+  is_active: boolean;
+  created_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export type LeaveType =
+  | 'MEDICAL'
+  | 'ANNUAL'
+  | 'EMERGENCY'
+  | 'PERSONAL'
+  | 'TRAINING'
+  | 'OTHER';
+
+export type LeaveStatus =
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'CANCELLATION_PENDING'
+  | 'CANCELLED'
+  | 'EARLY_RETURN_PENDING'
+  | 'EARLY_RETURNED'
+  | 'EXPIRED'
+  | 'OVERRIDDEN';
+
+export interface LeaveRequest {
+  id: string;
+  operator_id: string;
+  department_id: string;
+  leave_type: LeaveType;
+  start_date: string;
+  end_date: string;
+  reason: string;
+  status: LeaveStatus;
+  review_remark?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  cancellation_reason?: string | null;
+  cancellation_requested_at?: string | null;
+  early_return_date?: string | null;
+  early_return_reason?: string | null;
+  early_return_requested_at?: string | null;
+  admin_override_reason?: string | null;
+  admin_override_by?: string | null;
+  admin_override_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  // Joined display fields
+  operator_name?: string;
+  operator_email?: string;
+  operator_employee_id?: string;
+  department_name?: string;
+  department_code?: string;
+}
+
+export interface LeaveAuditLog {
+  id: string;
+  leave_request_id?: string | null;
+  operator_id?: string | null;
+  department_id?: string | null;
+  actor_id?: string | null;
+  actor_role?: string | null;
+  action: string;
+  previous_status?: string | null;
+  new_status?: string | null;
+  details?: string | null;
+  created_at: string;
+}
 
 export type RescueRole =
   | 'COMMANDER'
@@ -78,10 +156,25 @@ export interface Emergency {
   relay_path?: string[] | null;
   assigned_team_id?: string | null;
   assigned_team?: RescueTeam | null;
+  assigned_operator_id?: string | null;
+  assignment_state?: string | null;
+  assigned_at?: string | null;
+  assignment_expires_at?: string | null;
   created_at: string;
   acknowledged_at?: string | null;
   resolved_at?: string | null;
   updated_at: string;
+}
+
+export interface EmergencyAssignmentHistoryItem {
+  id: string;
+  emergency_id: string;
+  department_id?: string | null;
+  operator_id?: string | null;
+  action: string;
+  reason?: string | null;
+  performed_by?: string | null;
+  created_at: string;
 }
 
 export interface EmergencyUpdate {
@@ -122,6 +215,10 @@ export interface UserProfile {
   employee_id?: string | null;
   status: AccountStatus;
   is_active: boolean;
+  department_id?: string | null;
+  department_name?: string | null;
+  department_code?: string | null;
+  availability_status?: AvailabilityStatus;
   jurisdiction_zone?: string | null;
   assigned_team_id?: string | null;
   last_login_at?: string | null;
@@ -167,6 +264,8 @@ export interface OperatorCreationPayload {
   jurisdiction_zone: string;
   status: AccountStatus;
   employee_id?: string;
+  department_id?: string;
+  system_role?: SystemRole;
   initial_password?: string;
   must_change_password?: boolean;
 }

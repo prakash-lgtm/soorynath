@@ -19,7 +19,7 @@ export const KpiGrid: React.FC = () => {
       value: kpis.activeEmergencies,
       sub: kpis.activeEmergencies > 0 ? 'Immediate operator attention' : 'All alerts handled',
       icon: AlertOctagon,
-      accent: 'text-ios-red bg-ios-red/15 border-ios-red/30',
+      accent: 'text-[#FF5500] bg-[#FF5500]/15 border-[#FF5500]/35',
       highlight: kpis.activeEmergencies > 0,
     },
     {
@@ -27,7 +27,7 @@ export const KpiGrid: React.FC = () => {
       value: kpis.totalEmergencies,
       sub: 'All incoming incidents',
       icon: Activity,
-      accent: 'text-ios-blue bg-ios-blue/15 border-ios-blue/30',
+      accent: 'text-sky-600 dark:text-[#22D3EE] bg-cyan-500/15 border-cyan-500/30',
       highlight: false,
     },
     {
@@ -43,7 +43,7 @@ export const KpiGrid: React.FC = () => {
       value: kpis.availableRescueTeams,
       sub: 'Registered field teams',
       icon: Shield,
-      accent: 'text-ios-purple bg-ios-purple/15 border-ios-purple/30',
+      accent: 'text-amber-500 bg-amber-500/15 border-amber-500/30',
       highlight: false,
     },
     {
@@ -54,7 +54,7 @@ export const KpiGrid: React.FC = () => {
           ? `${kpis.verifiedRelayNodes} online • ${totalDiscoveredNodes} discovered`
           : 'Awaiting LoRa / BLE beacons',
       icon: Radio,
-      accent: 'text-ios-cyan bg-ios-cyan/15 border-ios-cyan/30',
+      accent: 'text-[#22D3EE] bg-cyan-500/15 border-cyan-400/35',
       highlight: false,
     },
     {
@@ -62,7 +62,7 @@ export const KpiGrid: React.FC = () => {
       value: `${kpis.averageResponseTimeMinutes}m`,
       sub: 'Alert to operator ack',
       icon: Clock,
-      accent: 'text-ios-orange bg-ios-orange/15 border-ios-orange/30',
+      accent: 'text-[#FF5500] bg-[#FF5500]/15 border-[#FF5500]/30',
       highlight: false,
     },
   ];
@@ -76,7 +76,7 @@ export const KpiGrid: React.FC = () => {
             key={card.label}
             className={`glass-panel glass-panel-hover rounded-[20px] p-4 flex flex-col justify-between transition-all ${
               card.highlight
-                ? 'ring-1 ring-ios-red/40 shadow-[0_0_24px_rgba(255,59,48,0.12)]'
+                ? 'ring-1 ring-[#FF5500]/60 shadow-[0_0_26px_rgba(255,85,0,0.22)]'
                 : ''
             }`}
           >

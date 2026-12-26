@@ -368,4 +368,40 @@ class SupabaseService {
 
     return channel;
   }
+
+  /// Sends active foreground presence heartbeat for authenticated operators.
+  /// Safe no-op for guest or non-operator accounts.
+  Future<void> sendOperatorHeartbeat({
+    double? latitude,
+    double? longitude,
+  }) async {
+    if (!_isConfigured || client == null) return;
+    if (client!.auth.currentUser == null) return;
+    try {
+      await client!.rpc('operator_heartbeat', params: {
+        'p_latitude': latitude,
+        'p_longitude': longitude,
+      }).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Non-blocking heartbeat
+    }
+  }
+
+  /// Allows an assigned operator to decline an SOS and trigger auto-reassignment.
+  Future<bool> rejectAssignedSos(
+    String emergencyId, {
+    String? reason,
+  }) async {
+    if (!_isConfigured || client == null) return false;
+    try {
+      final res = await client!.rpc('operator_reject_sos', params: {
+        'p_emergency_id': emergencyId,
+        'p_reason': reason,
+      }).timeout(const Duration(seconds: 8));
+      return res is Map && res['success'] == true;
+    } catch (e) {
+      debugPrint('[SupabaseService] rejectAssignedSos error: $e');
+      return false;
+    }
+  }
 }

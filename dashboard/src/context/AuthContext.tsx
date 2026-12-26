@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../services/supabaseClient';
-import type { RescueRole, SystemRole, UserProfile, AccountStatus } from '../types';
+import type { RescueRole, SystemRole, UserProfile, AccountStatus, AvailabilityStatus } from '../types';
 
 interface AuthContextType {
   user: User | null;
@@ -10,7 +10,13 @@ interface AuthContextType {
   systemRole: SystemRole | null;
   operatorRole: RescueRole | null;
   employeeId: string | null;
+  departmentId: string | null;
+  departmentName: string | null;
+  departmentCode: string | null;
+  availabilityStatus: AvailabilityStatus | null;
+  isOnApprovedLeave: boolean;
   isAdmin: boolean;
+  isDepartment: boolean;
   isOperator: boolean;
   mustChangePassword: boolean;
   isLoading: boolean;
@@ -30,6 +36,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [systemRole, setSystemRole] = useState<SystemRole | null>(null);
   const [operatorRole, setOperatorRole] = useState<RescueRole | null>(null);
   const [employeeId, setEmployeeId] = useState<string | null>(null);
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [departmentName, setDepartmentName] = useState<string | null>(null);
+  const [departmentCode, setDepartmentCode] = useState<string | null>(null);
+  const [availabilityStatus, setAvailabilityStatus] = useState<AvailabilityStatus | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +113,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSystemRole(null);
           setOperatorRole(null);
           setEmployeeId(null);
+          setDepartmentId(null);
+          setDepartmentName(null);
+          setDepartmentCode(null);
           setError('Access Denied: No rescue operator or administrator profile is assigned to this account.');
           return null;
         }
@@ -118,12 +131,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSystemRole(null);
           setOperatorRole(null);
           setEmployeeId(null);
+          setDepartmentId(null);
+          setDepartmentName(null);
+          setDepartmentCode(null);
           setError('This operator account has been suspended. Please contact your Super Administrator.');
           return null;
         }
       }
 
-      const trustedRole: SystemRole = isSuperAdmin ? 'SUPER_ADMIN' : 'RESCUE_OPERATOR';
+      const isDepartmentAccount = !isSuperAdmin && (opRoleUpper === 'DEPARTMENT' || metaRoleUpper === 'DEPARTMENT');
+      const trustedRole: SystemRole = isSuperAdmin
+        ? 'SUPER_ADMIN'
+        : isDepartmentAccount
+        ? 'DEPARTMENT'
+        : 'RESCUE_OPERATOR';
+
+      const opDeptId = typeof opData?.department_id === 'string' ? opData.department_id : null;
+      setDepartmentId(opDeptId);
+
+      let resolvedDeptName: string | null = null;
+      let resolvedDeptCode: string | null = null;
+      if (opDeptId) {
+        try {
+          const { data: deptData } = await supabase
+            .from('departments')
+            .select('department_name, department_code, is_active')
+            .eq('id', opDeptId)
+            .maybeSingle();
+          if (deptData) {
+            if (isDepartmentAccount && deptData.is_active === false) {
+              await supabase.auth.signOut();
+              setUser(null);
+              setSession(null);
+              setProfile(null);
+              setSystemRole(null);
+              setOperatorRole(null);
+              setEmployeeId(null);
+              setDepartmentId(null);
+              setDepartmentName(null);
+              setDepartmentCode(null);
+              setError('This department has been deactivated. Please contact your Super Administrator.');
+              return null;
+            }
+            resolvedDeptName = (deptData.department_name as string) || null;
+            resolvedDeptCode = (deptData.department_code as string) || null;
+          }
+        } catch {
+          // departments table may be pending migration
+        }
+      }
+      setDepartmentName(resolvedDeptName);
+      setDepartmentCode(resolvedDeptCode);
 
       // 6. Set employee ID and role badges
       // For Super Admin, strictly enforce ADM-001 (stripping any accidental operator RES- prefix)
@@ -134,8 +192,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : (candidateId || null);
       setEmployeeId(resolvedEmployeeId);
 
-      // Super Admin has NO field operator role (null), preventing dispatcher/operator badges
-      if (trustedRole === 'SUPER_ADMIN') {
+      // Super Admin and Department Admin have NO field operator role (null)
+      if (trustedRole === 'SUPER_ADMIN' || trustedRole === 'DEPARTMENT') {
         setOperatorRole(null);
       } else {
         setOperatorRole((p?.rescue_role as RescueRole) || 'DISPATCHER');
@@ -150,6 +208,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const opEmail = typeof opData?.email === 'string' ? opData.email : null;
       const rawStatus = typeof opData?.status === 'string' ? opData.status.toUpperCase() : 'ACTIVE';
       const opStatus: AccountStatus = rawStatus === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
+      const rawAvail = typeof opData?.availability_status === 'string' ? opData.availability_status.toUpperCase() : 'AVAILABLE';
+      const resolvedAvail: AvailabilityStatus =
+        rawAvail === 'ON_LEAVE' || rawAvail === 'CANCELLATION_PENDING' || rawAvail === 'EARLY_RETURN_PENDING'
+          ? (rawAvail as AvailabilityStatus)
+          : rawAvail === 'UNAVAILABLE'
+          ? 'UNAVAILABLE'
+          : 'AVAILABLE';
+      setAvailabilityStatus(resolvedAvail);
       const opCreatedAt = typeof opData?.created_at === 'string' ? opData.created_at : undefined;
 
       const resolvedProfile: UserProfile = {
@@ -157,10 +223,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         full_name: opFullName || p?.full_name || currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || '—',
         email: opEmail || p?.email || currentUser?.email || '',
         system_role: trustedRole,
-        rescue_role: trustedRole === 'SUPER_ADMIN' ? undefined : (p?.rescue_role || 'DISPATCHER'),
+        rescue_role: trustedRole === 'SUPER_ADMIN' || trustedRole === 'DEPARTMENT' ? undefined : (p?.rescue_role || 'DISPATCHER'),
         employee_id: resolvedEmployeeId,
         status: opStatus,
         is_active: opStatus === 'ACTIVE',
+        availability_status: resolvedAvail,
+        department_id: opDeptId,
+        department_name: resolvedDeptName,
+        department_code: resolvedDeptCode,
         must_change_password: Boolean(currentUser?.user_metadata?.must_change_password),
         jurisdiction_zone: (typeof opData?.jurisdiction_zone === 'string' ? opData.jurisdiction_zone : null) || (p?.jurisdiction_zone as string) || (currentUser?.user_metadata?.jurisdiction_zone as string) || null,
         phone_number: p?.phone_number || null,
@@ -200,6 +270,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSystemRole(null);
         setOperatorRole(null);
         setEmployeeId(null);
+        setDepartmentId(null);
+        setDepartmentName(null);
+        setDepartmentCode(null);
       }
       setIsLoading(false);
     });
@@ -294,6 +367,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSystemRole(null);
       setOperatorRole(null);
       setEmployeeId(null);
+      setDepartmentId(null);
+      setDepartmentName(null);
+      setDepartmentCode(null);
       setError(null);
     } catch (err) {
       console.error('Sign out error:', err);
@@ -358,8 +434,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const isAdmin = systemRole === 'SUPER_ADMIN';
+  const isDepartment = systemRole === 'DEPARTMENT';
   const isOperator = systemRole === 'RESCUE_OPERATOR';
+  const isOnApprovedLeave = Boolean(
+    isOperator &&
+      availabilityStatus &&
+      ['ON_LEAVE', 'CANCELLATION_PENDING', 'EARLY_RETURN_PENDING'].includes(
+        String(availabilityStatus).toUpperCase()
+      )
+  );
   const mustChangePassword = Boolean(profile?.must_change_password || user?.user_metadata?.must_change_password);
+
+  // Realtime sync of operator availability_status (so leave approval / cancellation approval takes effect immediately)
+  useEffect(() => {
+    if (!user?.id || systemRole !== 'RESCUE_OPERATOR') return;
+    const channel = supabase
+      .channel(`operator_availability:${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'operator_profiles',
+          filter: `user_id=eq.${user.id}`,
+        },
+        () => {
+          void fetchUserProfile(user.id, user);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, systemRole, fetchUserProfile]);
 
   return (
     <AuthContext.Provider
@@ -370,7 +478,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         systemRole,
         operatorRole,
         employeeId,
+        departmentId,
+        departmentName,
+        departmentCode,
+        availabilityStatus,
+        isOnApprovedLeave,
         isAdmin,
+        isDepartment,
         isOperator,
         mustChangePassword,
         isLoading,

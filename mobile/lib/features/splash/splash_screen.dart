@@ -137,17 +137,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                     showText: false,
                   ),
                 ),
-                const SizedBox(height: 28),
-                const Text(
-                  'SORYNTH',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 4.0,
-                    color: AppColors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 22),
+                const SorynthWordmark(width: 260, isDarkBackground: true),
+                const SizedBox(height: 14),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

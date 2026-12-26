@@ -1,7 +1,15 @@
 import { supabase } from './supabaseClient';
 import { OperatorService } from './operatorService';
 import { parseCoordinate } from '../utils/coordinateUtils';
-import type { Emergency, EmergencyUpdate, EmergencyStatus, KpiStats, EmergencyFilterOptions, RelayLog } from '../types';
+import type {
+  Emergency,
+  EmergencyUpdate,
+  EmergencyStatus,
+  KpiStats,
+  EmergencyFilterOptions,
+  RelayLog,
+  EmergencyAssignmentHistoryItem,
+} from '../types';
 
 export class EmergencyService {
   /**
@@ -312,7 +320,8 @@ export class EmergencyService {
   static subscribeToEmergencies(
     onInsert: (emergency: Emergency) => void,
     onUpdate: (emergency: Emergency) => void,
-    onDelete: (id: string) => void
+    onDelete: (id: string) => void,
+    onStatusChange?: (status: string) => void
   ) {
     const channel = supabase
       .channel('command_emergencies_realtime')
@@ -331,11 +340,76 @@ export class EmergencyService {
         { event: 'DELETE', schema: 'public', table: 'emergencies' },
         (payload) => onDelete(payload.old.id)
       )
-      .subscribe();
+      .subscribe((status) => {
+        onStatusChange?.(status);
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
+  }
+
+  /**
+   * Sends periodic active-presence heartbeat for operators (stale after 90s).
+   */
+  static async sendHeartbeat(latitude?: number | null, longitude?: number | null): Promise<void> {
+    try {
+      await supabase.rpc('operator_heartbeat', {
+        p_latitude: latitude ?? null,
+        p_longitude: longitude ?? null,
+      });
+    } catch {
+      // Non-blocking heartbeat failure
+    }
+  }
+
+  /**
+   * Department Head / Admin manual assignment or override to an eligible operator.
+   */
+  static async assignOperator(
+    emergencyId: string,
+    operatorId: string,
+    note?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const { data, error } = await supabase.rpc('department_assign_operator', {
+      p_emergency_id: emergencyId,
+      p_operator_id: operatorId,
+      p_note: note ?? null,
+    });
+    if (error) return { success: false, error: error.message };
+    const res = data as { success?: boolean; error?: string } | null;
+    if (!res?.success) return { success: false, error: res?.error || 'Assignment failed' };
+    return { success: true };
+  }
+
+  /**
+   * Assigned operator declines/rejects an SOS -> automatically re-routes to next eligible operator.
+   */
+  static async rejectAssignment(
+    emergencyId: string,
+    reason?: string
+  ): Promise<{ success: boolean; error?: string; assignment_state?: string }> {
+    const { data, error } = await supabase.rpc('operator_reject_sos', {
+      p_emergency_id: emergencyId,
+      p_reason: reason ?? null,
+    });
+    if (error) return { success: false, error: error.message };
+    const res = data as { success?: boolean; error?: string; assignment_state?: string } | null;
+    if (!res?.success) return { success: false, error: res?.error || 'Reject failed' };
+    return { success: true, assignment_state: res.assignment_state };
+  }
+
+  /**
+   * Fetches dispatch/reassignment audit history for an emergency.
+   */
+  static async getAssignmentHistory(emergencyId: string): Promise<EmergencyAssignmentHistoryItem[]> {
+    const { data, error } = await supabase
+      .from('emergency_assignment_history')
+      .select('*')
+      .eq('emergency_id', emergencyId)
+      .order('created_at', { ascending: false });
+    if (error) return [];
+    return (data as EmergencyAssignmentHistoryItem[]) || [];
   }
 }
 

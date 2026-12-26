@@ -66,9 +66,9 @@ export const ManageGatewaysPage: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="border-b border-black/[0.06] dark:border-white/[0.08] pb-5">
-        <div className="flex items-center gap-2.5 mb-1">
-          <div className="w-8 h-8 rounded-lg bg-ios-purple/15 border border-ios-purple/30 flex items-center justify-center text-ios-purple">
+      <div className="glass-panel rounded-[22px] p-5 border border-black/[0.06] dark:border-cyan-400/15">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-[#22D3EE]">
             <Cpu className="w-4 h-4" />
           </div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">

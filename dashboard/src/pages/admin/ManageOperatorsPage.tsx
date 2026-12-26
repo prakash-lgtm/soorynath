@@ -11,7 +11,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useEmergencies } from '../../context/EmergencyContext';
 import { OperatorService } from '../../services/operatorService';
+import { DepartmentService } from '../../services/departmentService';
+import { getOperatorEffectiveAvailability } from '../../utils/dispatchAvailability';
 import {
   generateNextOperatorEmail,
   generateNextEmployeeId,
@@ -19,12 +22,15 @@ import {
   validatePasswordStrength,
 } from '../../utils/operatorUtils';
 import { GlassCard } from '../../components/common/GlassCard';
-import type { RescueRole, UserProfile } from '../../types';
+import type { Department, RescueRole, UserProfile } from '../../types';
 
 export const ManageOperatorsPage: React.FC = () => {
-  const { user: currentAuthUser, isAdmin } = useAuth();
+  const { user: currentAuthUser, isAdmin, isDepartment, departmentId } = useAuth();
+  const { emergencies } = useEmergencies();
 
   const [operators, setOperators] = useState<UserProfile[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -45,6 +51,7 @@ export const ManageOperatorsPage: React.FC = () => {
   const [editPhone, setEditPhone] = useState<string>('');
   const [editRole, setEditRole] = useState<RescueRole>('DISPATCHER');
   const [editZone, setEditZone] = useState<string>('');
+  const [editDepartmentId, setEditDepartmentId] = useState<string>('');
 
   // Delete Operator Modal State
   const [deletingOp, setDeletingOp] = useState<UserProfile | null>(null);
@@ -53,8 +60,20 @@ export const ManageOperatorsPage: React.FC = () => {
   const loadOperators = async () => {
     setLoading(true);
     try {
-      const list = await OperatorService.getOperators();
-      setOperators(list);
+      const [list, depts] = await Promise.all([
+        OperatorService.getOperators(),
+        DepartmentService.getDepartments().catch(() => [] as Department[]),
+      ]);
+      const scopedList = isDepartment && departmentId
+        ? list.filter((o) => o.department_id === departmentId && o.system_role === 'RESCUE_OPERATOR')
+        : list;
+      setOperators(scopedList);
+      setDepartments(depts);
+      if (isDepartment && departmentId) {
+        setSelectedDepartmentId(departmentId);
+      } else if (!selectedDepartmentId && depts.length > 0) {
+        setSelectedDepartmentId(depts[0].id);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to load operators');
     } finally {
@@ -64,7 +83,7 @@ export const ManageOperatorsPage: React.FC = () => {
 
   useEffect(() => {
     loadOperators();
-  }, []);
+  }, [isDepartment, departmentId]);
 
   const handleOpenCreateModal = () => {
     setActionError(null);
@@ -91,12 +110,15 @@ export const ManageOperatorsPage: React.FC = () => {
 
     setCreating(true);
     try {
+      const targetDeptId = isDepartment && departmentId ? departmentId : selectedDepartmentId || undefined;
       const res = await OperatorService.createOperator({
         full_name: newFullName.trim(),
         email: newEmail.trim(),
         employee_id: newEmployeeId.trim(),
         rescue_role: newRole,
         jurisdiction_zone: newZone.trim(),
+        department_id: targetDeptId,
+        system_role: 'RESCUE_OPERATOR',
         status: 'ACTIVE',
         initial_password: newPassword,
       });
@@ -119,6 +141,7 @@ export const ManageOperatorsPage: React.FC = () => {
     setEditPhone(op.phone_number || '');
     setEditRole(op.rescue_role || 'DISPATCHER');
     setEditZone(op.jurisdiction_zone || 'Central Command');
+    setEditDepartmentId(op.department_id || '');
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -132,6 +155,9 @@ export const ManageOperatorsPage: React.FC = () => {
         rescue_role: editRole,
         jurisdiction_zone: editZone.trim(),
       });
+      if (isAdmin && editDepartmentId && editDepartmentId !== (editingOp.department_id || '')) {
+        await OperatorService.assignOperatorDepartment(editingOp.id, editDepartmentId);
+      }
       setEditingOp(null);
       setActionSuccess('Updated operator profile.');
       await loadOperators();
@@ -262,6 +288,7 @@ export const ManageOperatorsPage: React.FC = () => {
                 {operators.map((op) => {
                   const isActive = op.status === 'ACTIVE';
                   const isSuperAdmin = op.system_role === 'SUPER_ADMIN';
+                  const eff = getOperatorEffectiveAvailability(op, emergencies);
 
                   return (
                     <tr key={op.id}>
@@ -285,15 +312,34 @@ export const ManageOperatorsPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            isActive
-                              ? 'bg-ios-green/15 text-ios-green'
-                              : 'bg-ios-red/15 text-ios-red'
-                          }`}
-                        >
-                          {op.status}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-ios-green/15 text-ios-green'
+                                : 'bg-ios-red/15 text-ios-red'
+                            }`}
+                          >
+                            {op.status}
+                          </span>
+                          {!isSuperAdmin && op.system_role !== 'DEPARTMENT' && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                eff.status === 'ON_MISSION'
+                                  ? 'bg-[#FF5500]/15 text-[#FF5500] border-[#FF5500]/35'
+                                  : eff.status === 'ON_LEAVE'
+                                  ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                  : eff.status === 'AVAILABLE'
+                                  ? 'bg-cyan-500/15 text-[#22D3EE] border-cyan-500/30'
+                                  : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
+                              }`}
+                            >
+                              {eff.status === 'ON_MISSION'
+                                ? `ON_MISSION (${eff.activeMission?.emergency_code || 'SOS'})`
+                                : eff.status}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pl-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -411,6 +457,28 @@ export const ManageOperatorsPage: React.FC = () => {
                   className="px-3 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40"
                 />
               </div>
+              {departments.length > 0 && (
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                    Department
+                  </label>
+                  <select
+                    required
+                    disabled={isDepartment}
+                    value={isDepartment && departmentId ? departmentId : selectedDepartmentId}
+                    onChange={(e) => setSelectedDepartmentId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40 disabled:opacity-60"
+                  >
+                    {departments
+                      .filter((d) => d.is_active)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.department_name} ({d.department_code})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
               <div className="flex gap-2">
                 <input
                   required
@@ -481,6 +549,27 @@ export const ManageOperatorsPage: React.FC = () => {
                 placeholder="Jurisdiction Zone"
                 className="w-full px-3 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40"
               />
+              {isAdmin && departments.length > 0 && (
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                    Department Assignment
+                  </label>
+                  <select
+                    value={editDepartmentId}
+                    onChange={(e) => setEditDepartmentId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40"
+                  >
+                    <option value="">Unassigned (Legacy)</option>
+                    {departments
+                      .filter((d) => d.is_active)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.department_name} ({d.department_code})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
               <button
                 type="submit"
                 className="w-full py-2.5 rounded-[12px] bg-ios-blue text-white font-semibold"

@@ -64,25 +64,25 @@ export const RescueTeamManager: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-black/[0.06] dark:border-white/[0.08] pb-5">
-        <div>
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="w-8 h-8 rounded-lg bg-ios-green/15 border border-ios-green/30 flex items-center justify-center text-ios-green">
-              <Shield className="w-4 h-4" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Rescue Teams & Field Units
-            </h1>
+      <div className="glass-panel rounded-[22px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-black/[0.06] dark:border-cyan-400/15">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[#FF5500]/15 border border-[#FF5500]/35 flex items-center justify-center text-[#FF5500]">
+            <Shield className="w-5 h-5" />
           </div>
-          <p className="text-xs text-slate-500 dark:text-ios-secondary">
-            Manage unit readiness states and tactical deployment base coordinates
-          </p>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Rescue Teams &amp; Field Units
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              Manage unit readiness states and tactical deployment base coordinates
+            </p>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => setShowCreateForm((v) => !v)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-ios-blue text-white text-xs font-semibold hover:bg-ios-blue/90 shadow-ios-pill"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FF5500] hover:bg-[#E04B00] text-white text-xs font-bold shadow-[0_6px_16px_-4px_rgba(255,85,0,0.5)]"
         >
           <Plus className="w-4 h-4" />
           <span>{showCreateForm ? 'Close Form' : 'Register Rescue Unit'}</span>

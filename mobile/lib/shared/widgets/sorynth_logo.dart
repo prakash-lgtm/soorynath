@@ -21,31 +21,11 @@ class SorynthLogo extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
+        Image.asset(
+          'assets/images/sorynth_symbol_trimmed.png',
           width: size,
           height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              colors: [AppColors.primaryBlue, AppColors.secondaryBlue],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primaryBlue.withValues(alpha: 0.35),
-                blurRadius: size * 0.25,
-                offset: Offset(0, size * 0.08),
-              ),
-            ],
-          ),
-          child: Center(
-            child: Icon(
-              Icons.cell_tower_rounded,
-              color: AppColors.white,
-              size: size * 0.52,
-            ),
-          ),
+          fit: BoxFit.contain,
         ),
         if (showText) ...[
           const SizedBox(height: 16),
@@ -65,9 +45,7 @@ class SorynthLogo extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 2.2,
-              color: isDark
-                  ? AppColors.secondaryBlue
-                  : AppColors.primaryBlue,
+              color: isDark ? AppColors.secondaryBlue : AppColors.primaryBlue,
             ),
           ),
         ],
@@ -76,3 +54,30 @@ class SorynthLogo extends StatelessWidget {
   }
 }
 
+class SorynthWordmark extends StatelessWidget {
+  final double width;
+  final double? height;
+  final bool isDarkBackground;
+
+  const SorynthWordmark({
+    super.key,
+    this.width = 260,
+    this.height,
+    this.isDarkBackground = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark =
+        isDarkBackground || Theme.of(context).brightness == Brightness.dark;
+
+    return Image.asset(
+      isDark
+          ? 'assets/images/sorynth_wordmark_trimmed.png'
+          : 'assets/images/sorynth_wordmark_darktext.png',
+      width: width,
+      height: height,
+      fit: BoxFit.contain,
+    );
+  }
+}

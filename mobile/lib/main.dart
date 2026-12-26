@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,11 +47,56 @@ void main() async {
   );
 }
 
-class SorynthApp extends ConsumerWidget {
+class SorynthApp extends ConsumerStatefulWidget {
   const SorynthApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SorynthApp> createState() => _SorynthAppState();
+}
+
+class _SorynthAppState extends ConsumerState<SorynthApp>
+    with WidgetsBindingObserver {
+  Timer? _heartbeatTimer;
+  bool _isForeground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startHeartbeat();
+  }
+
+  @override
+  void dispose() {
+    _heartbeatTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    if (_isForeground) {
+      _pingHeartbeat();
+    }
+  }
+
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_isForeground) {
+        _pingHeartbeat();
+      }
+    });
+  }
+
+  void _pingHeartbeat() {
+    if (!mounted) return;
+    unawaited(ref.read(supabaseServiceProvider).sendOperatorHeartbeat());
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // Initialize emergency repository at app startup.
     // This triggers automatic pending SOS synchronization.
     ref.read(emergencyRepositoryProvider);

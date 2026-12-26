@@ -61,12 +61,13 @@ export default {
           slate: '#8e8e93',
         },
         sorynth: {
-          deep: '#070d1a',
-          navy: '#0b132b',
-          card: '#102438',
-          cyan: '#48cae4',
-          orange: '#ff7a00',
-          amber: '#f4b942',
+          deep: '#070E1B',
+          navy: '#0B1426',
+          card: '#0F1C36',
+          elevated: '#152544',
+          cyan: '#22D3EE',
+          orange: '#FF5500',
+          amber: '#F59E0B',
         }
       },
       fontFamily: {

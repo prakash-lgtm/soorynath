@@ -119,7 +119,7 @@ export class SosSoundController {
     return name === 'NotAllowedError';
   }
 
-  async play(): Promise<boolean> {
+  async play(options?: { loop?: boolean }): Promise<boolean> {
     const audio = this.ensureAudio();
     if (!audio) {
       this.fallbackPlay();
@@ -129,6 +129,7 @@ export class SosSoundController {
     try {
       audio.pause();
       audio.currentTime = 0;
+      audio.loop = options?.loop ?? false;
       this.pendingPlayOnUnlock = false;
       await audio.play();
       this.isAutoplayBlockedState = false;

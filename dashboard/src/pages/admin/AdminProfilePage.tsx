@@ -31,18 +31,20 @@ export const AdminProfilePage: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="border-b border-black/[0.06] dark:border-white/[0.08] pb-5">
-        <div className="flex items-center gap-2.5 mb-1">
-          <div className="w-8 h-8 rounded-lg bg-ios-purple/15 border border-ios-purple/30 flex items-center justify-center text-ios-purple">
-            <ShieldCheck className="w-4 h-4" />
+      <div className="glass-panel rounded-[22px] p-5 border border-black/[0.06] dark:border-cyan-400/15">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500">
+            <ShieldCheck className="w-5 h-5" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Super Administrator Profile
-          </h1>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Super Administrator Profile
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              Command clearance credentials and session security
+            </p>
+          </div>
         </div>
-        <p className="text-xs text-slate-500 dark:text-ios-secondary">
-          Command clearance credentials and session security
-        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -89,11 +91,11 @@ export const AdminProfilePage: React.FC = () => {
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="New password (min 12 chars + symbols)"
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-slate-50 dark:bg-black/40"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/15 bg-slate-50 dark:bg-[#0b132b]/70 focus:outline-none focus:ring-2 focus:ring-cyan-400/40"
             />
             <button
               type="submit"
-              className="px-4 py-2.5 rounded-[12px] bg-ios-blue text-white font-semibold"
+              className="px-4 py-2.5 rounded-[12px] bg-gradient-to-r from-[#1463d9] to-[#0891b2] text-white font-semibold shadow-ios-pill"
             >
               Update Admin Password
             </button>

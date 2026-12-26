@@ -31,6 +31,7 @@ export interface UseLiveLocationReturn {
   isWatching: boolean;
   isPoorAccuracy: boolean;
   requestLocation: () => Promise<LiveLocationData | null>;
+  setManualLocation: (latitude: number, longitude: number) => LiveLocationData | null;
   startLiveTracking: () => void;
   stopLiveTracking: () => void;
   toggleLiveTracking: () => void;
@@ -62,6 +63,7 @@ export function useLiveLocation(): UseLiveLocationReturn {
   const [isWatching, setIsWatching] = useState<boolean>(false);
 
   const watchIdRef = useRef<number | null>(null);
+  const locationRef = useRef<LiveLocationData | null>(null);
   const isMountedRef = useRef<boolean>(true);
 
   useEffect(() => {
@@ -91,6 +93,18 @@ export function useLiveLocation(): UseLiveLocationReturn {
     const safeAccuracy = Number.isFinite(accuracy) ? Math.max(1, accuracy) : 50;
     const isPoor = safeAccuracy > POOR_ACCURACY_THRESHOLD_METERS;
 
+    // Prevent a coarse network/IP fix from overwriting a recent high-accuracy lock during live tracking
+    const prev = locationRef.current;
+    if (
+      prev &&
+      Date.now() - prev.timestamp < 60000 &&
+      prev.accuracy <= POOR_ACCURACY_THRESHOLD_METERS &&
+      safeAccuracy > prev.accuracy * 2 &&
+      safeAccuracy > POOR_ACCURACY_THRESHOLD_METERS
+    ) {
+      return prev;
+    }
+
     const locationData: LiveLocationData = {
       latitude: validated.latitude,
       longitude: validated.longitude,
@@ -101,12 +115,13 @@ export function useLiveLocation(): UseLiveLocationReturn {
       timestamp: pos.timestamp || Date.now(),
     };
 
+    locationRef.current = locationData;
     setLocation(locationData);
 
     if (isPoor) {
       setStatus('LOW_ACCURACY');
-      setErrorMessage(`Low GPS accuracy: ±${Math.round(safeAccuracy)}m (satellite lock is imprecise).`);
-      setRetryInstructions('Move near a window or outdoors for better satellite reception, and click Retry.');
+      setErrorMessage(`Low GPS accuracy: ±${Math.round(safeAccuracy)}m (desktop/network location is approximate).`);
+      setRetryInstructions('Move near a window/outdoors for GPS lock, or use "Pin Post" to click your exact position on the map.');
     } else {
       setStatus('LOCKED');
       setErrorMessage(null);
@@ -179,6 +194,21 @@ export function useLiveLocation(): UseLiveLocationReturn {
           resolve(result);
         },
         (err) => {
+          // On desktop browsers without a GPS chip, high-accuracy lock often times out.
+          // Fall back once to standard OS/Wi-Fi location while reporting honest ±Xm accuracy.
+          if (err.code === 3) {
+            navigator.geolocation.getCurrentPosition(
+              (fallbackPos) => {
+                resolve(handlePositionSuccess(fallbackPos));
+              },
+              (fallbackErr) => {
+                handlePositionError(fallbackErr);
+                resolve(null);
+              },
+              { enableHighAccuracy: false, maximumAge: 30000, timeout: 8000 }
+            );
+            return;
+          }
           handlePositionError(err);
           resolve(null);
         },
@@ -186,6 +216,34 @@ export function useLiveLocation(): UseLiveLocationReturn {
       );
     });
   }, [verifyEnvironment, handlePositionSuccess, handlePositionError]);
+
+  const setManualLocation = useCallback((latitude: number, longitude: number): LiveLocationData | null => {
+    const validated = parseCoordinate(latitude, longitude);
+    if (!validated) return null;
+
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setIsWatching(false);
+
+    const manualData: LiveLocationData = {
+      latitude: validated.latitude,
+      longitude: validated.longitude,
+      accuracy: 5,
+      altitude: null,
+      speed: null,
+      heading: null,
+      timestamp: Date.now(),
+    };
+
+    locationRef.current = manualData;
+    setLocation(manualData);
+    setStatus('LOCKED');
+    setErrorMessage(null);
+    setRetryInstructions(null);
+    return manualData;
+  }, []);
 
   const startLiveTracking = useCallback(() => {
     if (!verifyEnvironment()) {
@@ -205,6 +263,10 @@ export function useLiveLocation(): UseLiveLocationReturn {
         handlePositionSuccess(pos);
       },
       (err) => {
+        // Keep an existing valid lock if a transient watch timeout occurs
+        if (err.code === 3 && locationRef.current) {
+          return;
+        }
         handlePositionError(err);
       },
       GEOLOCATION_CONFIG
@@ -243,6 +305,7 @@ export function useLiveLocation(): UseLiveLocationReturn {
     isWatching,
     isPoorAccuracy: status === 'LOW_ACCURACY',
     requestLocation,
+    setManualLocation,
     startLiveTracking,
     stopLiveTracking,
     toggleLiveTracking,

@@ -12,13 +12,23 @@ import {
   Navigation,
 } from 'lucide-react';
 import { useEmergencies } from '../../context/EmergencyContext';
+import { useAuth } from '../../context/AuthContext';
 import { EmergencyService } from '../../services/emergencyService';
+import { OperatorService } from '../../services/operatorService';
+import { getOperatorEffectiveAvailability } from '../../utils/dispatchAvailability';
 import { EmergencyStatusBadge, EmergencyTypeBadge } from '../common/StatusBadge';
 import {
   formatCoordinate,
   type DrawerBoundingRect,
 } from '../../utils/coordinateUtils';
-import type { Emergency, EmergencyStatus, EmergencyUpdate, RelayLog } from '../../types';
+import type {
+  Emergency,
+  EmergencyStatus,
+  EmergencyUpdate,
+  RelayLog,
+  UserProfile,
+  EmergencyAssignmentHistoryItem,
+} from '../../types';
 
 interface EmergencyDetailDrawerProps {
   emergency: Emergency | null;
@@ -35,10 +45,14 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
   onDrawerRectChange,
   hasBackdrop = true,
 }) => {
-  const { rescueTeams, updateEmergencyStatus, assignTeam } = useEmergencies();
+  const { emergencies, rescueTeams, updateEmergencyStatus, assignTeam, refreshAll } = useEmergencies();
+  const { profile, isAdmin, isDepartment } = useAuth();
   const drawerRef = useRef<HTMLDivElement | null>(null);
 
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
+  const [selectedOperatorId, setSelectedOperatorId] = useState<string>('');
+  const [deptOperators, setDeptOperators] = useState<UserProfile[]>([]);
+  const [assignmentHistory, setAssignmentHistory] = useState<EmergencyAssignmentHistoryItem[]>([]);
   const [noteText, setNoteText] = useState<string>('');
   const [updates, setUpdates] = useState<EmergencyUpdate[]>([]);
   const [relayLogs, setRelayLogs] = useState<RelayLog[]>([]);
@@ -47,35 +61,51 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
 
   const emergencyId = emergency?.id ?? null;
   const assignedTeamDefault = emergency?.assigned_team_id || '';
+  const assignedOperatorDefault = emergency?.assigned_operator_id || '';
 
   useEffect(() => {
     setSelectedTeamId(assignedTeamDefault);
+    setSelectedOperatorId(assignedOperatorDefault);
     setNoteText('');
     setActionFeedback(null);
 
     if (!emergencyId) {
       setUpdates([]);
       setRelayLogs([]);
+      setAssignmentHistory([]);
       return;
     }
 
     let active = true;
-    EmergencyService.getEmergencyById(emergencyId)
-      .then((res) => {
+    Promise.all([
+      EmergencyService.getEmergencyById(emergencyId),
+      EmergencyService.getAssignmentHistory(emergencyId),
+      isAdmin || isDepartment ? OperatorService.getOperators() : Promise.resolve([]),
+    ])
+      .then(([res, hist, ops]) => {
         if (!active) return;
         setUpdates(res.updates || []);
         setRelayLogs(res.relayLogs || []);
+        setAssignmentHistory(hist || []);
+        setDeptOperators(
+          (ops || []).filter((o) =>
+            ['RESCUE_OPERATOR', 'OPERATOR', 'RESPONDER'].includes(
+              String(o.system_role || o.rescue_role || '').toUpperCase()
+            ) || !['SUPER_ADMIN', 'ADMIN', 'DEPARTMENT'].includes(String(o.system_role || '').toUpperCase())
+          )
+        );
       })
       .catch(() => {
         if (!active) return;
         setUpdates([]);
         setRelayLogs([]);
+        setAssignmentHistory([]);
       });
 
     return () => {
       active = false;
     };
-  }, [emergencyId, assignedTeamDefault]);
+  }, [emergencyId, assignedTeamDefault, assignedOperatorDefault, isAdmin, isDepartment]);
 
   useEffect(() => {
     if (!emergencyId || !onDrawerRectChange) {
@@ -125,6 +155,7 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
       );
       setActionFeedback(`Updated incident status to ${newStatus}`);
       setNoteText('');
+      await refreshAll();
       const refreshed = await EmergencyService.getEmergencyById(emergency.id);
       setUpdates(refreshed.updates || []);
     } catch (err) {
@@ -166,6 +197,59 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
     }
   };
 
+  const handleAssignOperator = async () => {
+    if (!emergency || !selectedOperatorId) return;
+    setIsUpdating(true);
+    setActionFeedback(null);
+    try {
+      const res = await EmergencyService.assignOperator(
+        emergency.id,
+        selectedOperatorId,
+        noteText.trim() || undefined
+      );
+      if (res.success) {
+        setActionFeedback('Assigned to department operator (manual override logged)');
+        setNoteText('');
+        await refreshAll();
+        const [emRes, hist] = await Promise.all([
+          EmergencyService.getEmergencyById(emergency.id),
+          EmergencyService.getAssignmentHistory(emergency.id),
+        ]);
+        setUpdates(emRes.updates || []);
+        setAssignmentHistory(hist || []);
+      } else {
+        setActionFeedback(res.error || 'Operator assignment failed');
+      }
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleRejectAssignment = async () => {
+    if (!emergency) return;
+    setIsUpdating(true);
+    setActionFeedback(null);
+    try {
+      const res = await EmergencyService.rejectAssignment(
+        emergency.id,
+        noteText.trim() || 'Declined by assigned operator'
+      );
+      if (res.success) {
+        setActionFeedback(
+          res.assignment_state === 'AUTO_ASSIGNED'
+            ? 'SOS declined and auto-reassigned to next eligible operator.'
+            : 'SOS declined and escalated to Department Head & Admin.'
+        );
+        setNoteText('');
+        await refreshAll();
+      } else {
+        setActionFeedback(res.error || 'Could not decline SOS');
+      }
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   return (
     <>
       {hasBackdrop && (
@@ -187,7 +271,7 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
           maxWidth: 'min(100vw, 36rem)',
           zIndex: 50,
         }}
-        className="bg-white/95 dark:bg-[#121214]/98 backdrop-blur-2xl border-l border-black/[0.08] dark:border-white/[0.12] shadow-2xl flex flex-col overflow-hidden"
+        className="bg-white/95 dark:bg-[#0B1426]/95 backdrop-blur-2xl border-l border-black/[0.08] dark:border-cyan-400/20 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="p-5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-start justify-between gap-3">
@@ -349,33 +433,88 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
               <span>Rescue Dispatch & Status Controls</span>
             </h4>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-ios-secondary mb-1">
-                Assign Rescue Unit:
-              </label>
-              <div className="flex gap-2">
-                <select
-                  value={selectedTeamId}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-black/50 text-xs text-slate-900 dark:text-white"
-                >
-                  <option value="">-- Select Rescue Team --</option>
-                  {rescueTeams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.team_name} ({t.jurisdiction_zone} • {t.status})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!selectedTeamId || isUpdating}
-                  onClick={handleAssignTeamOnly}
-                  className="px-3.5 py-2 rounded-[12px] bg-ios-blue text-white font-semibold disabled:opacity-40"
-                >
-                  Assign
-                </button>
+            {(isAdmin || isDepartment) && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-ios-secondary mb-1">
+                  Assign / Override Department Operator:
+                </label>
+                {emergency.assignment_state === 'NO_ELIGIBLE_OPERATOR' && (
+                  <p className="text-[11px] font-semibold text-red-500 dark:text-red-300 mb-1.5">
+                    URGENT: No online AVAILABLE operator — manual assignment required.
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <select
+                    value={selectedOperatorId}
+                    onChange={(e) => setSelectedOperatorId(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-cyan-400/20 bg-white dark:bg-[#0F1C36] text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="">-- Select Department Operator --</option>
+                    {deptOperators.map((op) => {
+                      const eff = getOperatorEffectiveAvailability(op, emergencies);
+                      const label =
+                        eff.status === 'ON_MISSION'
+                          ? `ON_MISSION • ${eff.activeMission?.emergency_code || 'SOS'}`
+                          : eff.status;
+                      return (
+                        <option key={op.id} value={op.id}>
+                          {op.full_name} ({op.employee_id || 'OP'} • {label})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedOperatorId || isUpdating}
+                    onClick={handleAssignOperator}
+                    className="px-3.5 py-2 rounded-[12px] bg-[#FF5500] hover:bg-[#E04B00] text-white font-semibold disabled:opacity-40"
+                  >
+                    Assign
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+
+            {emergency.assigned_operator_id === profile?.id && emergency.status === 'PENDING' && (
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={handleRejectAssignment}
+                className="w-full py-2 px-3 rounded-[12px] bg-red-500/15 hover:bg-red-500/25 text-red-500 dark:text-red-300 border border-red-500/35 font-semibold transition-all disabled:opacity-50"
+              >
+                Decline / Re-Route SOS to Next Operator
+              </button>
+            )}
+
+            {(isAdmin || isDepartment) && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-ios-secondary mb-1">
+                  Assign Rescue Unit:
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedTeamId}
+                    onChange={(e) => setSelectedTeamId(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-[12px] border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-black/50 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="">-- Select Rescue Team --</option>
+                    {rescueTeams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.team_name} ({t.jurisdiction_zone} • {t.status})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedTeamId || isUpdating}
+                    onClick={handleAssignTeamOnly}
+                    className="px-3.5 py-2 rounded-[12px] bg-ios-blue text-white font-semibold disabled:opacity-40"
+                  >
+                    Assign
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 dark:text-ios-secondary mb-1">
@@ -426,7 +565,40 @@ export const EmergencyDetailDrawer: React.FC<EmergencyDetailDrawerProps> = ({
                 <span>Cancel Alert</span>
               </button>
             </div>
+            {actionFeedback && (
+              <div className="p-2.5 rounded-[12px] bg-ios-blue/15 border border-ios-blue/30 text-ios-blue text-[11px] font-medium">
+                {actionFeedback}
+              </div>
+            )}
           </div>
+
+          {/* Dispatch & Escalation History */}
+          {assignmentHistory.length > 0 && (
+            <div className="p-4 rounded-[18px] bg-slate-100/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+              <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#FF5500]" />
+                <span>Smart Dispatch History</span>
+              </h4>
+              <div className="space-y-2">
+                {assignmentHistory.map((h) => (
+                  <div
+                    key={h.id}
+                    className="p-2.5 rounded-[12px] bg-white/80 dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06] text-[11px]"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-900 dark:text-white">{h.action}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-ios-secondary">
+                        {new Date(h.created_at).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    {h.reason && (
+                      <p className="text-slate-600 dark:text-slate-300 mt-0.5">{h.reason}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Logged Gateway RF Packets */}
           <div className="p-4 rounded-[18px] bg-slate-100/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] space-y-2">

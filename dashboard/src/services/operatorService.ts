@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import type { UserProfile, AuditLog, OperatorCreationPayload, AccountStatus, RescueRole } from '../types';
+import type { UserProfile, AuditLog, OperatorCreationPayload, AccountStatus, RescueRole, AvailabilityStatus } from '../types';
 
 export class OperatorService {
   /**
@@ -42,6 +42,30 @@ export class OperatorService {
         }
       }
 
+      // 2b. Fetch departments map for department_name/code display
+      const deptIds = Array.from(
+        new Set(opData.map((o: Record<string, unknown>) => o.department_id as string).filter(Boolean))
+      );
+      const deptMap = new Map<string, { name: string; code: string }>();
+      if (deptIds.length > 0) {
+        try {
+          const { data: deptRows } = await supabase
+            .from('departments')
+            .select('id, department_name, department_code')
+            .in('id', deptIds);
+          if (deptRows) {
+            deptRows.forEach((d: Record<string, unknown>) => {
+              deptMap.set(d.id as string, {
+                name: (d.department_name as string) || '',
+                code: (d.department_code as string) || '',
+              });
+            });
+          }
+        } catch {
+          // departments table may be pending migration
+        }
+      }
+
       // 3. Map into clean UserProfile structures conforming to verified live schema
       return opData.map((op: Record<string, unknown>): UserProfile => {
         const prof = profilesMap.get(op.user_id as string);
@@ -51,9 +75,17 @@ export class OperatorService {
           opRoleRaw.toLowerCase() === 'admin' ||
           opRoleRaw.toUpperCase() === 'SUPER_ADMIN' ||
           opEmail.toLowerCase() === 'admin@sorynth.org';
+        const isDepartment = !isSuperAdmin && opRoleRaw.toUpperCase() === 'DEPARTMENT';
 
         const statusRaw = typeof op.status === 'string' ? op.status.trim().toUpperCase() : 'ACTIVE';
         const accountStatus: AccountStatus = statusRaw === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
+        const availabilityRaw = typeof op.availability_status === 'string' ? op.availability_status.trim().toUpperCase() : 'AVAILABLE';
+        const availabilityStatus: AvailabilityStatus =
+          availabilityRaw === 'ON_LEAVE' || availabilityRaw === 'UNAVAILABLE'
+            ? availabilityRaw
+            : 'AVAILABLE';
+        const departmentId = typeof op.department_id === 'string' ? op.department_id : null;
+        const deptInfo = departmentId ? deptMap.get(departmentId) : undefined;
         const employeeId = typeof op.employee_id === 'string' && op.employee_id.trim() ? op.employee_id.trim() : (typeof prof?.employee_id === 'string' ? prof.employee_id : null);
         const resolvedName = (typeof op.full_name === 'string' && op.full_name.trim()) 
           ? op.full_name.trim() 
@@ -71,11 +103,15 @@ export class OperatorService {
           employee_id: employeeId || '—',
           full_name: resolvedName,
           email: opEmail,
-          system_role: isSuperAdmin ? 'SUPER_ADMIN' : 'RESCUE_OPERATOR',
-          rescue_role: isSuperAdmin ? undefined : ((prof?.rescue_role as RescueRole) || 'DISPATCHER'),
+          system_role: isSuperAdmin ? 'SUPER_ADMIN' : isDepartment ? 'DEPARTMENT' : 'RESCUE_OPERATOR',
+          rescue_role: isSuperAdmin || isDepartment ? undefined : ((prof?.rescue_role as RescueRole) || 'DISPATCHER'),
           phone_number: (prof?.phone_number as string) || null,
           status: accountStatus,
           is_active: accountStatus === 'ACTIVE',
+          department_id: departmentId,
+          department_name: deptInfo?.name || null,
+          department_code: deptInfo?.code || null,
+          availability_status: availabilityStatus,
           jurisdiction_zone: resolvedZone,
           created_at: (op.created_at as string) || new Date().toISOString(),
           updated_at: (op.created_at as string) || new Date().toISOString(),
@@ -220,6 +256,27 @@ export class OperatorService {
       console.error('OperatorService.updateOperator failed:', err);
       throw err;
     }
+  }
+
+  /**
+   * Admin-only: Assigns an existing operator (including legacy NULL-department operators)
+   * to an active department via secure RPC without altering identity or SOS history.
+   */
+  static async assignOperatorDepartment(operatorId: string, departmentId: string): Promise<boolean> {
+    const { data, error } = await supabase.rpc('admin_assign_operator_department', {
+      p_operator_id: operatorId,
+      p_department_id: departmentId,
+    });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    if (!data?.success) {
+      throw new Error(data?.error || 'Failed to assign operator department.');
+    }
+
+    return true;
   }
 
   /**

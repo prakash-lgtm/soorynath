@@ -141,7 +141,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.emergency_updates;`;
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-[20px] border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#161619] shadow-sm dark:shadow-md">
+      <div className="glass-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-[22px] border border-black/[0.06] dark:border-cyan-400/15">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
             <span className="w-8 h-8 rounded-full bg-ios-blue/15 flex items-center justify-center text-ios-blue">

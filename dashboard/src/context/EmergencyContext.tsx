@@ -21,6 +21,8 @@ interface EmergencyContextType {
   soundAlertEnabled: boolean;
   isAlarmPlaying: boolean;
   isAudioBlocked: boolean;
+  latestAlertEmergency: Emergency | null;
+  dismissAlertNotification: () => void;
   setSoundAlertEnabled: (enabled: boolean) => void;
   triggerTestAlarm: () => Promise<boolean>;
   stopAlarm: () => void;
@@ -44,8 +46,9 @@ const defaultFilters: EmergencyFilterOptions = {
 const EmergencyContext = createContext<EmergencyContextType | undefined>(undefined);
 
 export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, systemRole } = useAuth();
+  const { user, systemRole, isOnApprovedLeave } = useAuth();
   const [emergencies, setEmergencies] = useState<Emergency[]>([]);
+  const [latestAlertEmergency, setLatestAlertEmergency] = useState<Emergency | null>(null);
   const [rescueTeams, setRescueTeams] = useState<RescueTeam[]>([]);
   const [loraStatus, setLoraStatus] = useState<LoraNetworkStatus>({
     isHardwarePending: true,
@@ -74,6 +77,12 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const soundAlertRef = useRef<boolean>(soundAlertEnabled);
   const relayLogsRef = useRef<RelayLog[]>([]);
   const emergenciesRef = useRef<Emergency[]>([]);
+  const notifiedEmergencyIdsRef = useRef<Set<string>>(new Set());
+
+  const dismissAlertNotification = useCallback(() => {
+    setLatestAlertEmergency(null);
+    sosSoundService.stop();
+  }, []);
 
   useEffect(() => {
     const unsubSound = sosSoundService.subscribe(() => {
@@ -129,6 +138,8 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       // 1. Fetch genuine emergencies from Supabase
       const fetchedEmergencies = await EmergencyService.getEmergencies();
       emergenciesRef.current = fetchedEmergencies;
+      // Seed notified set on initial load/refresh so existing emergencies never replay alert sounds
+      fetchedEmergencies.forEach((em) => notifiedEmergencyIdsRef.current.add(em.id));
       setEmergencies(fetchedEmergencies);
       setIsBackendConnected(true);
 
@@ -166,8 +177,9 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [user]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || isOnApprovedLeave) {
       sosSoundService.stop();
+      setLatestAlertEmergency(null);
       setEmergencies([]);
       setRescueTeams([]);
       setSelectedEmergency(null);
@@ -189,6 +201,9 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const unsubscribeEmergencies = EmergencyService.subscribeToEmergencies(
       (newEmergency) => {
+        if (systemRole === 'RESCUE_OPERATOR' && newEmergency.assigned_operator_id !== user.id) {
+          return;
+        }
         setEmergencies((prev) => {
           const next = prev.some((item) => item.id === newEmergency.id)
             ? prev
@@ -197,20 +212,75 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           syncLoraFromRefs(relayLogsRef.current, next);
           return next;
         });
-        if (soundAlertRef.current) {
-          void sosSoundService.play();
+
+        const shouldAlertOperator =
+          systemRole !== 'RESCUE_OPERATOR' ||
+          newEmergency.assigned_operator_id === user.id;
+
+        if (
+          shouldAlertOperator &&
+          !notifiedEmergencyIdsRef.current.has(newEmergency.id)
+        ) {
+          notifiedEmergencyIdsRef.current.add(newEmergency.id);
+          setLatestAlertEmergency(newEmergency);
+          if (soundAlertRef.current) {
+            void sosSoundService.play({ loop: true });
+          }
         }
       },
       (updatedEmergency) => {
-        setEmergencies((prev) => {
-          const next = prev.map((e) => (e.id === updatedEmergency.id ? updatedEmergency : e));
-          emergenciesRef.current = next;
-          syncLoraFromRefs(relayLogsRef.current, next);
-          return next;
-        });
+        if (systemRole === 'RESCUE_OPERATOR') {
+          if (updatedEmergency.assigned_operator_id !== user.id) {
+            setEmergencies((prev) => {
+              const next = prev.filter((e) => e.id !== updatedEmergency.id);
+              emergenciesRef.current = next;
+              syncLoraFromRefs(relayLogsRef.current, next);
+              return next;
+            });
+            setSelectedEmergency((cur) => (cur?.id === updatedEmergency.id ? null : cur));
+            return;
+          }
+          setEmergencies((prev) => {
+            const exists = prev.some((e) => e.id === updatedEmergency.id);
+            const next = exists
+              ? prev.map((e) => (e.id === updatedEmergency.id ? updatedEmergency : e))
+              : [updatedEmergency, ...prev];
+            emergenciesRef.current = next;
+            syncLoraFromRefs(relayLogsRef.current, next);
+            return next;
+          });
+        } else {
+          setEmergencies((prev) => {
+            const next = prev.map((e) => (e.id === updatedEmergency.id ? updatedEmergency : e));
+            emergenciesRef.current = next;
+            syncLoraFromRefs(relayLogsRef.current, next);
+            return next;
+          });
+        }
         setSelectedEmergency((current) =>
           current && current.id === updatedEmergency.id ? updatedEmergency : current
         );
+
+        // Notify assigned operator in real time when an emergency is assigned to them
+        const assignKey = `assign:${updatedEmergency.id}:${updatedEmergency.assigned_operator_id || ''}`;
+        if (
+          systemRole === 'RESCUE_OPERATOR' &&
+          updatedEmergency.assigned_operator_id === user.id &&
+          updatedEmergency.status === 'PENDING' &&
+          !notifiedEmergencyIdsRef.current.has(assignKey)
+        ) {
+          notifiedEmergencyIdsRef.current.add(assignKey);
+          setLatestAlertEmergency(updatedEmergency);
+          if (soundAlertRef.current) {
+            void sosSoundService.play({ loop: true });
+          }
+        }
+
+        // Stop sound once emergency is acknowledged / handled
+        if (['ACKNOWLEDGED', 'IN_ACTION', 'RESOLVED', 'CANCELLED'].includes(updatedEmergency.status)) {
+          setLatestAlertEmergency((cur) => (cur?.id === updatedEmergency.id ? null : cur));
+          sosSoundService.stop();
+        }
       },
       (deletedId) => {
         setEmergencies((prev) => {
@@ -220,8 +290,48 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           return next;
         });
         setSelectedEmergency((current) => (current && current.id === deletedId ? null : current));
+      },
+      (status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          wasDisconnected = true;
+        } else if (status === 'SUBSCRIBED' && wasDisconnected) {
+          wasDisconnected = false;
+          void syncMissedOnReconnect();
+        }
       }
     );
+
+    let wasDisconnected = false;
+    const syncMissedOnReconnect = async () => {
+      try {
+        const fetched = await EmergencyService.getEmergencies();
+        const prevIds = new Set(emergenciesRef.current.map((e) => e.id));
+        const newlyMissed = fetched.filter(
+          (em) =>
+            !prevIds.has(em.id) &&
+            !notifiedEmergencyIdsRef.current.has(em.id) &&
+            (systemRole !== 'RESCUE_OPERATOR' || em.assigned_operator_id === user.id)
+        );
+        emergenciesRef.current = fetched;
+        setEmergencies(fetched);
+        setIsBackendConnected(true);
+        syncLoraFromRefs(relayLogsRef.current, fetched);
+        if (newlyMissed.length > 0) {
+          newlyMissed.forEach((em) => notifiedEmergencyIdsRef.current.add(em.id));
+          setLatestAlertEmergency(newlyMissed[0]);
+          if (soundAlertRef.current) {
+            void sosSoundService.play({ loop: true });
+          }
+        }
+      } catch (err) {
+        console.warn('Reconnect sync error:', err);
+      }
+    };
+
+    const handleOnline = () => {
+      void syncMissedOnReconnect();
+    };
+    window.addEventListener('online', handleOnline);
 
     const unsubscribeTeams = RescueTeamService.subscribeToTeams(() => {
       RescueTeamService.getRescueTeams().then(setRescueTeams);
@@ -235,11 +345,12 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
       unsubscribeEmergencies();
       unsubscribeTeams();
       unsubscribeLogs();
     };
-  }, [user, systemRole, loadData]);
+  }, [user, systemRole, isOnApprovedLeave, loadData]);
 
   // Status updates
   const updateEmergencyStatus = async (
@@ -274,6 +385,10 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               }
             : current
         );
+        if (['ACKNOWLEDGED', 'IN_ACTION', 'RESOLVED', 'CANCELLED'].includes(status)) {
+          sosSoundService.stop();
+          setLatestAlertEmergency((cur) => (cur?.id === id ? null : cur));
+        }
         return true;
       }
       return false;
@@ -302,6 +417,8 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ? { ...current, assigned_team_id: teamId, assigned_team: assignedTeamObj, status: 'IN_ACTION', updated_at: nowIso }
             : current
         );
+        sosSoundService.stop();
+        setLatestAlertEmergency((cur) => (cur?.id === emergencyId ? null : cur));
         return true;
       }
       return false;
@@ -391,6 +508,8 @@ export const EmergencyProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         soundAlertEnabled,
         isAlarmPlaying: soundPlaybackState.isPlaying,
         isAudioBlocked: soundPlaybackState.isAutoplayBlocked,
+        latestAlertEmergency,
+        dismissAlertNotification,
         setSoundAlertEnabled: handleSetSoundAlert,
         triggerTestAlarm,
         stopAlarm,

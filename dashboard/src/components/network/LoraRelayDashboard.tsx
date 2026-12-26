@@ -31,26 +31,26 @@ export const LoraRelayDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="border-b border-black/[0.06] dark:border-white/[0.08] pb-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="w-8 h-8 rounded-lg bg-ios-purple/15 border border-ios-purple/30 flex items-center justify-center text-ios-purple">
-              <Radio className="w-4 h-4" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              LoRa Mesh & Gateway Telemetry
-            </h1>
+      <div className="glass-panel rounded-[22px] p-5 border border-black/[0.06] dark:border-cyan-400/15 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-[#22D3EE]">
+            <Radio className="w-5 h-5" />
           </div>
-          <p className="text-xs text-slate-500 dark:text-ios-secondary">
-            Live status of field ESP32 LoRa nodes, signal-to-noise metrics, and registered gateways
-          </p>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              LoRa Mesh &amp; Gateway Telemetry
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              Live status of field ESP32 LoRa nodes, signal-to-noise metrics, and registered gateways
+            </p>
+          </div>
         </div>
 
         <span
-          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border ${
+          className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
             loraStatus.gatewayConnected
-              ? 'bg-ios-green/15 text-ios-green border-ios-green/30'
-              : 'bg-ios-orange/15 text-ios-orange border-ios-orange/30'
+              ? 'bg-cyan-500/15 text-[#22D3EE] border-cyan-500/35'
+              : 'bg-amber-500/15 text-amber-400 border-amber-500/35'
           }`}
         >
           {loraStatus.gatewayConnected

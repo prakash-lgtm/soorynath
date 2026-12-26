@@ -486,10 +486,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Center(
-                    child: SorynthLogo(size: 64, showText: false),
+                  Builder(
+                    builder: (context) {
+                      final isCompactHeight =
+                          MediaQuery.sizeOf(context).height <= 650;
+                      return Center(
+                        child: isCompactHeight
+                            ? const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SorynthLogo(size: 46, showText: false),
+                                  SizedBox(width: 12),
+                                  SorynthWordmark(width: 185),
+                                ],
+                              )
+                            : const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SorynthLogo(size: 60, showText: false),
+                                  SizedBox(height: 10),
+                                  SorynthWordmark(width: 220),
+                                ],
+                              ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: MediaQuery.sizeOf(context).height <= 650 ? 14 : 22,
+                  ),
 
                   Text(
                     'Welcome Back',

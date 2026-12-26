@@ -25,7 +25,7 @@ export const RecentSosTable: React.FC<RecentSosTableProps> = ({ onSelectEmergenc
             Real-time incident stream ordered by newest report
           </p>
         </div>
-        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-ios-blue/10 text-ios-blue border border-ios-blue/25">
+        <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#FF5500]/15 text-[#FF5500] border border-[#FF5500]/30">
           {emergencies.length} Total
         </span>
       </div>
@@ -105,7 +105,7 @@ export const RecentSosTable: React.FC<RecentSosTableProps> = ({ onSelectEmergenc
                   <td className="py-3 pl-3 text-right">
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-ios-blue/10 text-ios-blue text-[11px] font-semibold hover:bg-ios-blue/20"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FF5500]/15 text-[#FF5500] text-[11px] font-bold border border-[#FF5500]/30 hover:bg-[#FF5500] hover:text-white transition-colors"
                     >
                       <span>Inspect</span>
                       <ChevronRight className="w-3.5 h-3.5" />

@@ -6,6 +6,7 @@ import {
   Popup,
   Circle,
   useMap,
+  useMapEvents,
 } from 'react-leaflet';
 import L, { type Marker as LeafletMarker } from 'leaflet';
 import {
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   X,
   AlertTriangle,
+  MapPin,
 } from 'lucide-react';
 import { useLiveLocation, type LiveLocationData } from '../../hooks/useLiveLocation';
 import {
@@ -95,6 +97,8 @@ interface MapViewControllerProps {
   fitTrigger: number;
   targetFly: { lat: number; lng: number; zoom: number; ts: number } | null;
   currentLocation: LiveLocationData | null;
+  isPinMode: boolean;
+  onPinSelect: (lat: number, lng: number) => void;
 }
 
 const MapViewController: React.FC<MapViewControllerProps> = ({
@@ -105,8 +109,18 @@ const MapViewController: React.FC<MapViewControllerProps> = ({
   fitTrigger,
   targetFly,
   currentLocation,
+  isPinMode,
+  onPinSelect,
 }) => {
   const map = useMap();
+
+  useMapEvents({
+    click(e) {
+      if (isPinMode) {
+        onPinSelect(e.latlng.lat, e.latlng.lng);
+      }
+    },
+  });
 
   useEffect(() => {
     if (!selectedEmergency) return;
@@ -151,6 +165,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   focusTrigger = 0,
 }) => {
   const [mapLayer, setMapLayer] = useState<MapLayerMode>('tactical');
+  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [isPinMode, setIsPinMode] = useState<boolean>(false);
   const [filterActiveOnly, setFilterActiveOnly] = useState<boolean>(true);
   const [isolateSelected, setIsolateSelected] = useState<boolean>(true);
   const [showTeams, setShowTeams] = useState<boolean>(true);
@@ -179,6 +195,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     isWatching,
     isPoorAccuracy: isGpsPoorAccuracy,
     requestLocation,
+    setManualLocation,
     toggleLiveTracking,
     clearError,
   } = useLiveLocation();
@@ -232,7 +249,16 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   });
 
   const handleUseCurrentLocation = async () => {
+    setIsPinMode(false);
     const loc = await requestLocation();
+    if (loc) {
+      setTargetFly({ lat: loc.latitude, lng: loc.longitude, zoom: 16, ts: Date.now() });
+    }
+  };
+
+  const handlePinSelect = (lat: number, lng: number) => {
+    const loc = setManualLocation(lat, lng);
+    setIsPinMode(false);
     if (loc) {
       setTargetFly({ lat: loc.latitude, lng: loc.longitude, zoom: 16, ts: Date.now() });
     }
@@ -366,6 +392,29 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           >
             Street
           </button>
+          {mapLayer === 'satellite' && (
+            <button
+              type="button"
+              onClick={() => setShowLabels((v) => !v)}
+              className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all border-l border-black/10 dark:border-white/10 pl-2.5 ${
+                showLabels ? 'text-[#22D3EE]' : 'text-slate-500 dark:text-slate-400'
+              }`}
+              title="Toggle city, road, and place name labels"
+            >
+              Labels: {showLabels ? 'ON' : 'OFF'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsPinMode((v) => !v)}
+            className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all inline-flex items-center gap-1 border-l border-black/10 dark:border-white/10 pl-2.5 ${
+              isPinMode ? 'bg-[#FF5500] text-white' : 'text-slate-600 dark:text-slate-300 hover:text-white'
+            }`}
+            title="Click anywhere on the map to set exact Command Post location"
+          >
+            <MapPin className="w-3 h-3" />
+            <span>{isPinMode ? 'Click Map...' : 'Pin Post'}</span>
+          </button>
         </div>
       </div>
 
@@ -376,7 +425,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           gpsErrorMessage
             ? 'bg-ios-orange/90 text-black border-ios-orange'
             : liveLocation
-            ? 'bg-white/90 dark:bg-[#161618]/92 text-slate-900 dark:text-white border-black/[0.08] dark:border-white/[0.12]'
+            ? 'bg-white/90 dark:bg-[#0B1426]/95 text-slate-900 dark:text-white border-black/[0.08] dark:border-cyan-400/20'
             : 'hidden'
         }`}
       >
@@ -454,11 +503,28 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           />
         )}
         {mapLayer === 'satellite' && (
-          <TileLayer
-            attribution="Tiles &copy; Esri"
-            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-            className="tactical-satellite-tiles"
-          />
+          <>
+            <TileLayer
+              attribution="Tiles &copy; Esri"
+              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              className="tactical-satellite-tiles"
+            />
+            {showLabels && (
+              <>
+                <TileLayer
+                  attribution="Roads &copy; Esri"
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"
+                  zIndex={350}
+                  opacity={0.78}
+                />
+                <TileLayer
+                  attribution="Places &copy; Esri"
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+                  zIndex={400}
+                />
+              </>
+            )}
+          </>
         )}
         {mapLayer === 'terrain' && (
           <TileLayer
@@ -481,6 +547,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           fitTrigger={fitTrigger}
           targetFly={targetFly}
           currentLocation={liveLocation}
+          isPinMode={isPinMode}
+          onPinSelect={handlePinSelect}
         />
 
         {/* Operator Live Location Accuracy Circle + Marker */}

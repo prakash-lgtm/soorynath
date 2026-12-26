@@ -16,6 +16,7 @@ dashboard/backups/
 **/.env.*
 !**/.env.example
 **/supabase_credentials.dart
+**/dart_defines.prod.json
 **/key.properties
 *.jks
 *.keystore

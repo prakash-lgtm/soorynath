@@ -101,4 +101,28 @@ describe('SOS Sound Service & Alert Audio Asset', () => {
 
     controller.dispose();
   });
+
+  it('supports looping playback until acknowledged/stopped', async () => {
+    const mockAudio: AudioPlaybackElement = {
+      src: SOS_ALERT_SOUND_PATH,
+      currentTime: 0,
+      loop: false,
+      onended: null,
+      play: async () => {},
+      pause: () => {},
+    };
+
+    const controller = new SosSoundController({
+      createAudio: () => mockAudio,
+      fallbackPlay: vi.fn(),
+    });
+
+    await controller.play({ loop: true });
+    expect(mockAudio.loop).toBe(true);
+    expect(controller.getState().isPlaying).toBe(true);
+
+    controller.stop();
+    expect(controller.getState().isPlaying).toBe(false);
+    controller.dispose();
+  });
 });

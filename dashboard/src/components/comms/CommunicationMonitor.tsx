@@ -51,18 +51,20 @@ export const CommunicationMonitor: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="border-b border-black/[0.06] dark:border-white/[0.08] pb-5">
-        <div className="flex items-center gap-2.5 mb-1">
-          <div className="w-8 h-8 rounded-lg bg-ios-cyan/15 border border-ios-cyan/30 flex items-center justify-center text-ios-cyan">
-            <Cpu className="w-4 h-4" />
+      <div className="glass-panel rounded-[22px] p-5 border border-black/[0.06] dark:border-cyan-400/15">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-[#22D3EE]">
+            <Cpu className="w-5 h-5" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Multi-Channel Communication Monitor
-          </h1>
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Multi-Channel Communication Monitor
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              Live breakdown of Internet, BLE-to-LoRa, Peer Relay, and Gateway ingest pathways
+            </p>
+          </div>
         </div>
-        <p className="text-xs text-slate-500 dark:text-ios-secondary">
-          Live breakdown of Internet, BLE-to-LoRa, Peer Relay, and Gateway ingest pathways
-        </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

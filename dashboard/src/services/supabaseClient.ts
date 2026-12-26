@@ -1,11 +1,16 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Fallback configuration if .env is missing or loading
-const DEFAULT_SUPABASE_URL = 'https://pmkwudzlyvaegwmugmoy.supabase.co';
-const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_g9JmugniAZgkgz4LSKgRHg_cEsJsnpD';
+const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const envAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
-export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
-export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+if (!envUrl || !envAnonKey) {
+  throw new Error(
+    'Supabase configuration error: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY must be set in dashboard/.env.local. Silent production fallback is disabled.'
+  );
+}
+
+export const SUPABASE_URL = envUrl;
+export const SUPABASE_ANON_KEY = envAnonKey;
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {

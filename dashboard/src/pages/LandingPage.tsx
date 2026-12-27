@@ -30,7 +30,7 @@ const FEATURES = [
     icon: ShieldAlert,
     title: 'Citizen & Guest SOS Alerts',
     description:
-      'Registered citizens and guest users can trigger emergency SOS alerts with category selection (Medical, Fire, Police, Coastal, and Natural Disaster).',
+      'Registered citizens and guest users can trigger emergency SOS alerts routed to COASTAL, DISASTER MANAGEMENT, FIRE, HEALTH, or POLICE.',
   },
   {
     icon: MapPin,
@@ -40,21 +40,21 @@ const FEATURES = [
   },
   {
     icon: WifiOff,
-    title: 'Offline BLE, LoRa & DTN Relay',
+    title: 'Internet, BLE, LoRa & DTN Delivery',
     description:
-      'When cellular data or Wi-Fi is unavailable, SOS packets queue locally and relay over Bluetooth Low Energy (BLE) to ESP32 LoRa nodes and gateways.',
+      'Delivers SOS alerts over available internet connectivity, or via BLE from the Android app to supported ESP32 hardware for LoRa packet relay and Delay-Tolerant Networking store-and-forward delivery.',
   },
   {
     icon: BellRing,
     title: 'Real-Time Department Routing',
     description:
-      'Incoming emergencies route automatically to the matching emergency department dashboard with live audio alerts and instant synchronization.',
+      'Incoming emergencies route automatically to the matching department dashboard (COASTAL, DISASTER MANAGEMENT, FIRE, HEALTH, or POLICE) with live audio alerts and instant synchronization.',
   },
   {
     icon: UserCheck,
     title: 'Operator Assignment & Status Flow',
     description:
-      'Department heads assign eligible operators, who acknowledge, mark in-action, and resolve incidents with full audit history.',
+      'Eligible operators receive emergency assignments, acknowledge alerts, update response status, and resolve incidents while the system maintains status and audit history.',
   },
   {
     icon: CalendarClock,
@@ -71,7 +71,7 @@ const STAFF_PORTALS = [
     badge: 'Global Owner',
     icon: Shield,
     description:
-      'Create and manage emergency departments, provision operators, monitor all SOS emergencies, review leave history, and inspect system analytics.',
+      'Create and manage departments (COASTAL, DISASTER MANAGEMENT, FIRE, HEALTH, POLICE), provision operators, monitor all SOS emergencies, review leave history, and inspect system analytics.',
     to: '/login?portal=admin',
   },
   {
@@ -80,7 +80,7 @@ const STAFF_PORTALS = [
     badge: 'Department Scoped',
     icon: Building2,
     description:
-      'Access department-isolated SOS alerts, assign eligible operators, manage department staff, and approve or reject operator leave requests.',
+      'Access department-isolated SOS alerts, manage department operators, monitor emergency operations, and review operator leave requests.',
     to: '/login?portal=department',
   },
   {
@@ -89,7 +89,7 @@ const STAFF_PORTALS = [
     badge: 'Field Responder',
     icon: UserCheck,
     description:
-      'View assigned emergencies, acknowledge and resolve active SOS incidents, update field status, and submit or cancel leave requests.',
+      'View assigned emergencies, acknowledge and resolve active SOS incidents, update response status, and submit or manage leave requests.',
     to: '/login?portal=operator',
   },
 ];
@@ -234,8 +234,9 @@ export const LandingPage: React.FC = () => {
 
             <p className="mt-6 text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
               SORYNTH connects citizens in distress with emergency departments and field operators
-              over standard internet connectivity—and seamlessly falls back to Bluetooth Low Energy
-              (BLE), ESP32 LoRa mesh, and Delay-Tolerant Networking when networks fail.
+              via internet-based delivery—or, when networks are unavailable, via Bluetooth Low Energy
+              (BLE) to supported ESP32 hardware for LoRa packet relay and Delay-Tolerant Networking
+              store-and-forward communication.
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
@@ -272,7 +273,7 @@ export const LandingPage: React.FC = () => {
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-4 h-4 text-[#FF5500] shrink-0" />
                 <span className="text-xs sm:text-sm text-slate-300">
-                  Online + Offline LoRa/BLE Mesh
+                  Internet + BLE/ESP32 LoRa Relay
                 </span>
               </div>
             </div>
@@ -292,51 +293,41 @@ export const LandingPage: React.FC = () => {
             </h2>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
               During floods, accidents, or telecom blackouts, traditional SOS applications fail
-              when mobile data is unavailable. SORYNTH bridges that gap by pairing a Flutter
-              Android application with portable ESP32 + LoRa transceivers over Bluetooth Low Energy
-              and store-carry-forward Delay-Tolerant Networking.
+              when mobile data is unavailable. SORYNTH supports internet-based emergency delivery
+              and pairs the Android application via BLE with supported ESP32 hardware for LoRa
+              emergency packet relay and Delay-Tolerant Networking store-and-forward communication.
             </p>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
               On the command side, SORYNTH enforces a flat{' '}
               <span className="font-semibold text-white">
                 ADMIN → DEPARTMENT → OPERATOR
               </span>{' '}
-              hierarchy backed by Supabase Row-Level Security so each emergency department manages
-              only its own emergencies, operators, and leave schedules.
+              hierarchy backed by Supabase Row-Level Security across{' '}
+              <span className="font-semibold text-white">
+                COASTAL, DISASTER MANAGEMENT, FIRE, HEALTH, and POLICE
+              </span>
+              .
             </p>
           </div>
 
           <div className="lg:col-span-5">
-            <div className="rounded-2xl border border-white/10 bg-[#0F1C36] p-6 sm:p-8 space-y-5">
+            <div className="rounded-2xl border border-white/10 bg-[#0F1C36] p-6 sm:p-8 space-y-4">
               <div className="flex items-center gap-3">
                 <SorynthLogo variant="wordmark" size="sm" />
               </div>
-              <div className="space-y-3 text-sm text-slate-300">
-                <div className="p-3.5 rounded-xl bg-[#0B1426] border border-white/10">
-                  <div className="font-semibold text-white text-xs uppercase tracking-wider mb-1">
-                    1. Citizen Distress Signal
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Citizen triggers SOS via Android app (direct HTTPS or offline BLE → LoRa mesh).
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-[#0B1426] border border-white/10">
-                  <div className="font-semibold text-white text-xs uppercase tracking-wider mb-1">
-                    2. Department Dispatch
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Alert routes to Coastal, Fire, Health, Police, or Disaster Management portal.
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-[#0B1426] border border-white/10">
-                  <div className="font-semibold text-white text-xs uppercase tracking-wider mb-1">
-                    3. Operator Resolution
-                  </div>
-                  <p className="text-xs text-slate-300">
-                    Assigned operator acknowledges, responds on-site, and resolves with audit trail.
-                  </p>
-                </div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#FF5500]">
+                Emergency Workflow
               </div>
+              <ol className="space-y-2 text-xs text-slate-300 leading-relaxed">
+                <li>1. Citizen sends an SOS through the Android application.</li>
+                <li>2. Emergency is delivered via available internet or supported offline BLE/ESP32 LoRa pathways.</li>
+                <li>3. Emergency is routed to COASTAL, DISASTER MANAGEMENT, FIRE, HEALTH, or POLICE.</li>
+                <li>4. Eligible OPERATOR receives the assignment.</li>
+                <li>5. OPERATOR acknowledges the emergency.</li>
+                <li>6. OPERATOR updates response status.</li>
+                <li>7. OPERATOR resolves the emergency.</li>
+                <li>8. System maintains the emergency status and audit history.</li>
+              </ol>
             </div>
           </div>
         </div>
@@ -393,9 +384,9 @@ export const LandingPage: React.FC = () => {
                 Download SORYNTH for Android
               </h2>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-                Citizens use the SORYNTH Android app exclusively to send SOS alerts, share GPS
-                coordinates, and relay emergency packets over BLE and LoRa. Citizen accounts do not
-                have access to the web command dashboards.
+                Citizens use the SORYNTH Android app exclusively to send SOS alerts, capture GPS
+                coordinates, and connect over BLE to supported ESP32 hardware for LoRa packet relay.
+                Citizen accounts do not have access to the web command dashboards.
               </p>
               <div className="flex flex-wrap gap-3 pt-1 text-xs text-slate-300">
                 <span className="px-3 py-1.5 rounded-lg bg-[#0B1426] border border-white/10">
@@ -405,7 +396,7 @@ export const LandingPage: React.FC = () => {
                   Email, Google Sign-In &amp; Guest SOS
                 </span>
                 <span className="px-3 py-1.5 rounded-lg bg-[#0B1426] border border-white/10">
-                  GPS + BLE + LoRa Mesh Support
+                  GPS + BLE &amp; ESP32 LoRa Relay
                 </span>
               </div>
             </div>
@@ -422,10 +413,10 @@ export const LandingPage: React.FC = () => {
                   <span>Download Android APK</span>
                 </a>
               ) : (
-                <div className="w-full rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-xs text-amber-200 leading-relaxed">
-                  <div className="font-bold text-white mb-1">APK Download URL Not Configured</div>
-                  Configure <code className="font-mono text-amber-300">VITE_APK_DOWNLOAD_URL</code>{' '}
-                  in the deployment environment to link your hosted release APK.
+                <div className="w-full rounded-xl border border-white/15 bg-[#0F1C36] p-4 text-xs text-slate-300 leading-relaxed">
+                  <div className="font-bold text-white mb-1">Android APK Release Pending</div>
+                  The official Citizen Android APK download link is not yet published on this portal.
+                  Please check back shortly or request the release package from your SORYNTH coordinator.
                 </div>
               )}
               <p className="text-[11px] text-slate-400">

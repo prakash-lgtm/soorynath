@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, ExternalLink, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, ExternalLink, SlidersHorizontal } from 'lucide-react';
 import { SorynthLogo } from '../common/SorynthLogo';
 import { openPrivacyPreferencesModal } from '../common/PrivacyConsentModal';
 
@@ -17,34 +17,12 @@ export interface FooterColumn {
 
 export const FOOTER_COLUMNS: FooterColumn[] = [
   {
-    title: 'About SORYNTH',
+    title: 'Platform',
     links: [
-      { label: 'Who We Are', to: '/#about' },
-      { label: 'Our Mission', to: '/#about' },
-      { label: 'How It Works', to: '/#features' },
-    ],
-  },
-  {
-    title: 'What We Do',
-    links: [
-      { label: 'Emergency Response', to: '/#features' },
-      { label: 'SOS Network', to: '/#features' },
-      { label: 'LoRa Communication', to: '/#about' },
-    ],
-  },
-  {
-    title: 'Reports',
-    links: [
-      { label: 'Activity Reports', to: '/#portals', note: 'Staff Portal' },
-      { label: 'Emergency Reports', to: '/#portals', note: 'Staff Portal' },
-      { label: 'Annual Reports', to: '/#portals', note: 'Staff Portal' },
-    ],
-  },
-  {
-    title: 'Support',
-    links: [
-      { label: 'Contact Us', to: '/privacy-policy#contact' },
-      { label: 'Help & Support', to: '/#download' },
+      { label: 'About SORYNTH', to: '/#about' },
+      { label: 'Features', to: '/#features' },
+      { label: 'Citizen App', to: '/#download' },
+      { label: 'Staff Portal', to: '/#portals' },
     ],
   },
   {
@@ -53,7 +31,13 @@ export const FOOTER_COLUMNS: FooterColumn[] = [
       { label: 'Privacy Policy', to: '/privacy-policy' },
       { label: 'Terms & Conditions', to: '/privacy-policy#terms' },
       { label: 'Cookie Policy', to: '/privacy-policy#cookies' },
-      { label: 'Accessibility Statement', to: '/privacy-policy#accessibility' },
+      { label: 'Accessibility', to: '/privacy-policy#accessibility' },
+    ],
+  },
+  {
+    title: 'Support',
+    links: [
+      { label: 'Contact / Support', to: '/privacy-policy#contact' },
     ],
   },
 ];
@@ -68,15 +52,15 @@ export const SiteFooter: React.FC = () => {
   return (
     <footer className="border-t border-white/10 bg-gradient-to-b from-[#0B1426] to-[#070E1B] text-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
-        {/* Main Brand + 5 Navigation Columns */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-10 lg:gap-6">
-          <div className="sm:col-span-2 lg:col-span-2 space-y-5">
+        {/* Main Brand + 3 Clean Navigation Columns */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-10 lg:gap-8">
+          <div className="sm:col-span-2 lg:col-span-3 space-y-5">
             <Link to="/" className="inline-flex items-center gap-3 group">
               <SorynthLogo variant="symbol" size="sm" showWordmark showTagline />
             </Link>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-xs">
-              Hybrid Internet &amp; LoRa emergency SOS communication and department-isolated
-              dispatch platform built for resilient crisis response.
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-sm">
+              Hybrid Internet &amp; BLE/ESP32 LoRa emergency SOS communication and
+              department-isolated dispatch platform built for resilient crisis response.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -87,13 +71,6 @@ export const SiteFooter: React.FC = () => {
                 <SlidersHorizontal className="w-3.5 h-3.5 text-[#FF5500]" />
                 <span>Privacy Preferences</span>
               </button>
-              <Link
-                to="/privacy-policy"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] hover:border-white/25 text-xs font-medium text-slate-300 hover:text-white transition-all motion-reduce:transition-none"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-[#22D3EE]" />
-                <span>Privacy Policy</span>
-              </Link>
             </div>
           </div>
 
@@ -136,25 +113,7 @@ export const SiteFooter: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-300">
-            <Link
-              to="/privacy-policy"
-              className="hover:text-white transition-colors motion-reduce:transition-none"
-            >
-              Privacy Policy
-            </Link>
-            <Link
-              to="/privacy-policy#terms"
-              className="hover:text-white transition-colors motion-reduce:transition-none"
-            >
-              Terms &amp; Conditions
-            </Link>
-            <button
-              type="button"
-              onClick={openPrivacyPreferencesModal}
-              className="text-[#22D3EE] hover:text-[#67E8F9] font-semibold transition-colors motion-reduce:transition-none"
-            >
-              Privacy Preferences
-            </button>
+            <span className="text-slate-400">ADMIN → DEPARTMENT → OPERATOR</span>
           </div>
 
           {SOCIAL_LINKS.length > 0 && (

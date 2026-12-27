@@ -116,10 +116,20 @@ describe('SORYNTH Privacy Consent, Footer & Legal Navigation', () => {
     expect(loadSavedConsent()).toBeNull();
   });
 
-  it('ensures all 5 footer columns have valid non-placeholder destinations', () => {
-    expect(FOOTER_COLUMNS).toHaveLength(5);
+  it('ensures footer columns are deduplicated and have valid non-placeholder destinations', () => {
+    expect(FOOTER_COLUMNS).toHaveLength(3);
     const allLinks = FOOTER_COLUMNS.flatMap((c) => c.links);
-    expect(allLinks.length).toBeGreaterThanOrEqual(15);
+    expect(allLinks.map((l) => l.label)).toEqual([
+      'About SORYNTH',
+      'Features',
+      'Citizen App',
+      'Staff Portal',
+      'Privacy Policy',
+      'Terms & Conditions',
+      'Cookie Policy',
+      'Accessibility',
+      'Contact / Support',
+    ]);
 
     for (const link of allLinks) {
       expect(link.to).not.toBe('#');

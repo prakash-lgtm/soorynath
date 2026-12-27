@@ -122,6 +122,16 @@ class OfflineStorageService {
         list.indexWhere((e) => e.emergencyId == emergency.emergencyId);
 
     if (existingIndex >= 0) {
+      final existing = list[existingIndex];
+      final existingIsTerminal = !existing.isGenuinelyActive;
+      final incomingIsTerminal = !emergency.isGenuinelyActive;
+      // Never allow stale polling or offline sync to reactivate a terminal SOS.
+      if (existingIsTerminal && !incomingIsTerminal) {
+        debugPrint(
+          '[OfflineStorage] Ignored non-terminal update (${emergency.status.code}) for terminal emergency ${emergency.emergencyId}.',
+        );
+        return;
+      }
       list[existingIndex] = emergency;
     } else {
       list.insert(0, emergency);
@@ -129,6 +139,10 @@ class OfflineStorageService {
 
     final rawList = list.map((e) => jsonEncode(e.toJson())).toList();
     await _prefs.setStringList(AppConstants.keyPendingEmergencies, rawList);
+    if (!emergency.isGenuinelyActive &&
+        getActiveEmergencyId() == emergency.emergencyId) {
+      await clearActiveEmergency();
+    }
     debugPrint('[OfflineStorage] Saved emergency: ${emergency.emergencyId} with status ${emergency.status.code}');
   }
 
@@ -142,6 +156,12 @@ class OfflineStorageService {
   }) async {
     final existing = getEmergencyById(emergencyId);
     if (existing == null) return;
+    final existingIsTerminal = !existing.isGenuinelyActive;
+    final newIsTerminal = newStatus == EmergencyStatus.resolved ||
+        newStatus == EmergencyStatus.cancelled;
+    if (existingIsTerminal && !newIsTerminal) {
+      return;
+    }
 
     final updated = existing.copyWith(
       status: newStatus,

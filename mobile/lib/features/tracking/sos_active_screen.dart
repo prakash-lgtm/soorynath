@@ -9,6 +9,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/routing/app_router.dart';
 import '../../data/models/emergency_model.dart';
 import '../../shared/widgets/status_badge.dart';
+import 'widgets/rescue_tracking_timeline.dart';
 
 class SosActiveScreen extends ConsumerStatefulWidget {
   final EmergencyModel? initialEmergency;
@@ -36,6 +37,10 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
 
     _initEmergency();
 
+    if (_emergency != null && !_emergency!.isGenuinelyActive) {
+      _radarController.stop();
+    }
+
     _updatesSub = ref
         .read(emergencyRepositoryProvider)
         .emergencyUpdatesStream
@@ -47,13 +52,19 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
         setState(() {
           _emergency = updated;
         });
+        if (!updated.isGenuinelyActive) {
+          _refreshTimer?.cancel();
+          _radarController.stop();
+        }
       }
     });
 
-    // Periodic check for rescue dispatch updates
-    _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      _pollStatusUpdate();
-    });
+    // Periodic check for rescue dispatch updates (active SOS only)
+    if (_emergency == null || _emergency!.isGenuinelyActive) {
+      _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        _pollStatusUpdate();
+      });
+    }
   }
 
   void _initEmergency() {
@@ -74,9 +85,13 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
 
     if (_emergency != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            ref.read(activeEmergencyProvider)?.emergencyId !=
-                _emergency?.emergencyId) {
+        if (!mounted) return;
+        final currentActiveId = ref.read(activeEmergencyProvider)?.emergencyId;
+        if (_emergency!.isGenuinelyActive) {
+          if (currentActiveId != _emergency!.emergencyId) {
+            ref.read(activeEmergencyProvider.notifier).setActive(_emergency!);
+          }
+        } else if (currentActiveId == _emergency!.emergencyId) {
           ref.read(activeEmergencyProvider.notifier).setActive(_emergency!);
         }
       });
@@ -84,6 +99,10 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
   }
 
   Future<void> _pollStatusUpdate() async {
+    if (_emergency != null && !_emergency!.isGenuinelyActive) {
+      _refreshTimer?.cancel();
+      return;
+    }
     final currentId = _emergency?.emergencyId ??
         widget.initialEmergency?.emergencyId ??
         ref.read(activeEmergencyProvider)?.emergencyId ??
@@ -93,11 +112,23 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
     // 1. Check local storage first (handles background sync updates)
     final local =
         ref.read(emergencyRepositoryProvider).getEmergency(currentId);
-    if (local != null && local.status != _emergency?.status) {
+    final hasLocalChange = local != null &&
+        (local.status != _emergency?.status ||
+            local.assignedTeam != _emergency?.assignedTeam ||
+            local.assignedOperatorName != _emergency?.assignedOperatorName ||
+            local.assignedDepartment != _emergency?.assignedDepartment ||
+            local.assignmentState != _emergency?.assignmentState ||
+            local.assignedAt != _emergency?.assignedAt);
+    if (hasLocalChange) {
       if (mounted) {
         setState(() => _emergency = local);
         ref.read(activeEmergencyProvider.notifier).setActive(local);
         ref.read(emergencyHistoryProvider.notifier).refresh();
+        if (!local.isGenuinelyActive) {
+          _refreshTimer?.cancel();
+          _radarController.stop();
+          return;
+        }
       }
     }
 
@@ -110,6 +141,10 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
         await ref.read(offlineStorageServiceProvider).saveEmergency(updated);
         ref.read(activeEmergencyProvider.notifier).setActive(updated);
         ref.read(emergencyHistoryProvider.notifier).refresh();
+        if (!updated.isGenuinelyActive) {
+          _refreshTimer?.cancel();
+          _radarController.stop();
+        }
       }
     } catch (_) {}
   }
@@ -267,17 +302,22 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
             onPressed: _handleBackNavigation,
           ),
           title: Text(
-            'Active SOS: ${em.emergencyId}',
+            em.status == EmergencyStatus.resolved
+                ? 'Resolved SOS: ${em.emergencyId}'
+                : em.status == EmergencyStatus.cancelled
+                    ? 'Cancelled SOS: ${em.emergencyId}'
+                    : 'Active SOS: ${em.emergencyId}',
             style: const TextStyle(fontWeight: FontWeight.w800),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Check Status Update',
-              onPressed: _pollStatusUpdate,
-            ),
+            if (em.isGenuinelyActive)
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: 'Check Status Update',
+                onPressed: _pollStatusUpdate,
+              ),
             const SizedBox(width: 8),
           ],
         ),
@@ -351,10 +391,21 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
 
               const SizedBox(height: 16),
 
-              // Live Radar / Tracking Map Visualization Widget
-              _buildRadarTrackingWidget(em),
+              if (!em.isGenuinelyActive) ...[
+                _buildTerminalStatusBanner(em, isDark, primaryText, secondaryText),
+                const SizedBox(height: 16),
+              ],
+
+              // Live Rescue Tracking Timeline
+              RescueTrackingTimeline(emergency: em),
 
               const SizedBox(height: 16),
+
+              // Live Radar / Tracking Map Visualization Widget (active SOS only)
+              if (em.isGenuinelyActive) ...[
+                _buildRadarTrackingWidget(em),
+                const SizedBox(height: 16),
+              ],
 
               // Telemetry & Network Details Card
               Container(
@@ -450,30 +501,32 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
                 ),
               ),
 
-              const SizedBox(height: 24),
+              if (em.isGenuinelyActive) ...[
+                const SizedBox(height: 24),
 
-              // Cancel SOS Button
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _handleCancel,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.emergencyRed,
-                    minimumSize: const Size.fromHeight(48),
-                    side: const BorderSide(color: AppColors.emergencyRed, width: 1.5),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                // Cancel SOS Button (active SOS only)
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _handleCancel,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.emergencyRed,
+                      minimumSize: const Size.fromHeight(48),
+                      side: const BorderSide(color: AppColors.emergencyRed, width: 1.5),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text(
+                      'I Am Safe • Stand Down SOS',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
-                  icon: const Icon(Icons.cancel_outlined),
-                  label: const Text(
-                    'I Am Safe • Stand Down SOS',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
                 ),
-              ),
+              ],
 
               const SizedBox(height: 20),
             ],
@@ -482,6 +535,70 @@ class _SosActiveScreenState extends ConsumerState<SosActiveScreen>
       ),
     ),
   );
+  }
+
+  Widget _buildTerminalStatusBanner(
+    EmergencyModel em,
+    bool isDark,
+    Color primaryText,
+    Color secondaryText,
+  ) {
+    final isResolved = em.status == EmergencyStatus.resolved;
+    final accentColor =
+        isResolved ? AppColors.successGreen : AppColors.emergencyRed;
+    final title = isResolved ? 'Emergency Resolved' : 'SOS Alert Cancelled';
+    final subtitle = isResolved
+        ? (em.resolvedAt != null
+            ? 'Marked resolved on ${DateFormat('MMM dd, yyyy • hh:mm a').format(em.resolvedAt!.toLocal())}.'
+            : 'This emergency has been resolved and archived in your SOS history.')
+        : 'This SOS alert was stood down and archived in your SOS history.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: accentColor.withValues(alpha: isDark ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: accentColor.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isResolved
+                ? Icons.verified_rounded
+                : Icons.cancel_rounded,
+            color: accentColor,
+            size: 24,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: primaryText,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: secondaryText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildRadarTrackingWidget(EmergencyModel em) {

@@ -6,8 +6,10 @@ import { EmergencyProvider } from './context/EmergencyContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { DashboardLayout } from './components/layout/DashboardLayout';
 
-// Public Auth Page
+// Public Pages
+import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 
 // Super Admin Pages
 import { OverviewPage } from './pages/OverviewPage';
@@ -34,31 +36,6 @@ import { OperatorLeavesPage } from './pages/operator/OperatorLeavesPage';
 import { OperatorLeaveStatusPage } from './pages/operator/OperatorLeaveStatusPage';
 import { OperatorProfilePage } from './pages/operator/OperatorProfilePage';
 import { OperatorTeamsPage } from './pages/operator/OperatorTeamsPage';
-
-/**
- * Intelligent Entry Route: Directs authenticated user to their role-specific dashboard
- */
-const RootRoleRedirect: React.FC = () => {
-  const { user, systemRole, isLoading } = useAuth();
-
-  if (isLoading) {
-    return <div className="min-h-screen bg-[#f2f2f7] dark:bg-[#070d1a] transition-colors" />;
-  }
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  if (systemRole === 'SUPER_ADMIN') {
-    return <Navigate to="/admin" replace />;
-  }
-
-  if (systemRole === 'DEPARTMENT') {
-    return <Navigate to="/department" replace />;
-  }
-
-  return <Navigate to="/operator" replace />;
-};
 
 /**
  * Role-Aware Legacy Redirect: Directs users based on their active clearance level
@@ -102,11 +79,14 @@ export const App: React.FC = () => {
         <AuthProvider>
           <EmergencyProvider>
             <Routes>
-              {/* Public Authentication Route */}
-              <Route path="/login" element={<LoginPage />} />
+              {/* Official SORYNTH Web Portal Landing Page */}
+              <Route path="/" element={<LandingPage />} />
 
-              {/* Intelligent Root Entry Redirect */}
-              <Route path="/" element={<RootRoleRedirect />} />
+              {/* Public Privacy Policy & Legal Page */}
+              <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+
+              {/* Public Staff Authentication Route */}
+              <Route path="/login" element={<LoginPage />} />
 
               {/* SUPER ADMIN WORKSPACE (Full Administrative Control) */}
               <Route

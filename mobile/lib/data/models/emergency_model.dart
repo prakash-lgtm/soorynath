@@ -2,6 +2,7 @@ import '../../core/constants/app_constants.dart';
 
 class EmergencyModel {
   final String emergencyId; // e.g. SOR100001
+  final String? backendId; // Optional database UUID (emergencies.id)
   final String personId;
   final String personName;
   final String? phone;
@@ -18,12 +19,17 @@ class EmergencyModel {
   final bool isGuest;
   final int retryCount;
   final String? assignedTeam;
+  final String? assignedOperatorName;
+  final String? assignedDepartment;
+  final String? assignmentState;
+  final DateTime? assignedAt;
   final DateTime? acknowledgedAt;
   final DateTime? resolvedAt;
   final bool wasQueuedOffline;
 
   const EmergencyModel({
     required this.emergencyId,
+    this.backendId,
     required this.personId,
     required this.personName,
     this.phone,
@@ -40,6 +46,10 @@ class EmergencyModel {
     this.isGuest = false,
     this.retryCount = 0,
     this.assignedTeam,
+    this.assignedOperatorName,
+    this.assignedDepartment,
+    this.assignmentState,
+    this.assignedAt,
     this.acknowledgedAt,
     this.resolvedAt,
     this.wasQueuedOffline = false,
@@ -76,11 +86,9 @@ class EmergencyModel {
       status == EmergencyStatus.resolved;
 
   /// Genuinely active SOS statuses on client device:
-  /// Alert is in local acquisition, pending transmission, mesh relaying,
-  /// or undergoing active rescue team action (rescueTeamAcknowledged, inAction).
-  /// Uploaded (initial server upload complete), resolved, or cancelled alerts are NOT active.
+  /// Alert remains active from initial acquisition through delivery, acknowledgement,
+  /// and rescue team action until it is resolved or cancelled.
   bool get isGenuinelyActive =>
-      status != EmergencyStatus.uploadedToServer &&
       status != EmergencyStatus.resolved &&
       status != EmergencyStatus.cancelled;
 
@@ -107,6 +115,7 @@ class EmergencyModel {
 
   EmergencyModel copyWith({
     String? emergencyId,
+    String? backendId,
     String? personId,
     String? personName,
     String? phone,
@@ -123,12 +132,17 @@ class EmergencyModel {
     bool? isGuest,
     int? retryCount,
     String? assignedTeam,
+    String? assignedOperatorName,
+    String? assignedDepartment,
+    String? assignmentState,
+    DateTime? assignedAt,
     DateTime? acknowledgedAt,
     DateTime? resolvedAt,
     bool? wasQueuedOffline,
   }) {
     return EmergencyModel(
       emergencyId: emergencyId ?? this.emergencyId,
+      backendId: backendId ?? this.backendId,
       personId: personId ?? this.personId,
       personName: personName ?? this.personName,
       phone: phone ?? this.phone,
@@ -145,6 +159,10 @@ class EmergencyModel {
       isGuest: isGuest ?? this.isGuest,
       retryCount: retryCount ?? this.retryCount,
       assignedTeam: assignedTeam ?? this.assignedTeam,
+      assignedOperatorName: assignedOperatorName ?? this.assignedOperatorName,
+      assignedDepartment: assignedDepartment ?? this.assignedDepartment,
+      assignmentState: assignmentState ?? this.assignmentState,
+      assignedAt: assignedAt ?? this.assignedAt,
       acknowledgedAt: acknowledgedAt ?? this.acknowledgedAt,
       resolvedAt: resolvedAt ?? this.resolvedAt,
       wasQueuedOffline: wasQueuedOffline ?? this.wasQueuedOffline,
@@ -155,6 +173,7 @@ class EmergencyModel {
     return {
       'emergency_id': emergencyId,
       'emergency_code': emergencyId,
+      if (backendId != null) 'backend_id': backendId,
       'person_id': personId,
       'person_name': personName,
       'sender_name': personName,
@@ -176,6 +195,12 @@ class EmergencyModel {
       'is_guest': isGuest,
       'retry_count': retryCount,
       'assigned_team': assignedTeam,
+      if (assignedOperatorName != null)
+        'assigned_operator_name': assignedOperatorName,
+      if (assignedDepartment != null)
+        'assigned_department': assignedDepartment,
+      if (assignmentState != null) 'assignment_state': assignmentState,
+      if (assignedAt != null) 'assigned_at': assignedAt!.toIso8601String(),
       'acknowledged_at': acknowledgedAt?.toIso8601String(),
       'resolved_at': resolvedAt?.toIso8601String(),
       'was_queued_offline': wasQueuedOffline,
@@ -270,10 +295,44 @@ class EmergencyModel {
     );
   }
 
+  static String? _nonEmptyString(dynamic value) {
+    if (value == null) return null;
+    final trimmed = value.toString().trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') return null;
+    return trimmed;
+  }
+
   factory EmergencyModel.fromJson(Map<String, dynamic> json) {
+    final rawCode = json['emergency_code']?.toString().trim();
+    final rawId = json['emergency_id']?.toString().trim();
+    final rawBackendId = json['backend_id']?.toString().trim();
+    final uuidRegex = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
+
+    String resolvedEmergencyId;
+    String? resolvedBackendId =
+        (rawBackendId != null && rawBackendId.isNotEmpty) ? rawBackendId : null;
+
+    if (rawCode != null && rawCode.isNotEmpty && !uuidRegex.hasMatch(rawCode)) {
+      resolvedEmergencyId = rawCode;
+      if (resolvedBackendId == null &&
+          rawId != null &&
+          uuidRegex.hasMatch(rawId)) {
+        resolvedBackendId = rawId;
+      }
+    } else if (rawId != null && rawId.isNotEmpty) {
+      resolvedEmergencyId = rawId;
+      if (resolvedBackendId == null && uuidRegex.hasMatch(rawId)) {
+        resolvedBackendId = rawId;
+      }
+    } else {
+      resolvedEmergencyId = '';
+    }
+
     return EmergencyModel(
-      emergencyId:
-          (json['emergency_id'] ?? json['emergency_code'] ?? '').toString(),
+      emergencyId: resolvedEmergencyId,
+      backendId: resolvedBackendId,
       personId:
           (json['person_id'] ?? json['user_id'] ?? 'ANONYMOUS').toString(),
       personName: (json['person_name'] ?? json['sender_name'] ?? 'Guest User')
@@ -304,7 +363,14 @@ class EmergencyModel {
           const [],
       isGuest: json['is_guest'] as bool? ?? false,
       retryCount: (json['retry_count'] as num?)?.toInt() ?? 0,
-      assignedTeam: json['assigned_team']?.toString(),
+      assignedTeam: _nonEmptyString(json['assigned_team']) ??
+          _nonEmptyString(json['assigned_operator_name']),
+      assignedOperatorName: _nonEmptyString(json['assigned_operator_name']),
+      assignedDepartment: _nonEmptyString(json['assigned_department']),
+      assignmentState: _nonEmptyString(json['assignment_state']),
+      assignedAt: json['assigned_at'] != null
+          ? DateTime.tryParse(json['assigned_at'].toString())
+          : null,
       acknowledgedAt: json['acknowledged_at'] != null
           ? DateTime.tryParse(json['acknowledged_at'].toString())
           : null,

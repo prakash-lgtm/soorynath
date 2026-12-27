@@ -1,20 +1,39 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff, Sun, Moon } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Lock, Mail, ArrowRight, ArrowLeft, AlertCircle, Eye, EyeOff, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { SorynthLogo } from '../components/common/SorynthLogo';
 
+const PORTAL_LABELS: Record<string, string> = {
+  admin: 'ADMIN Portal',
+  department: 'DEPARTMENT Portal',
+  operator: 'OPERATOR Portal',
+};
+
 export const LoginPage: React.FC = () => {
-  const { signIn, error: authError } = useAuth();
+  const { user, signIn, error: authError } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const portalParam = (searchParams.get('portal') || '').toLowerCase();
+  const portalLabel = PORTAL_LABELS[portalParam] || null;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [fieldsUnlocked, setFieldsUnlocked] = useState(false);
   const [loading, setLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setEmail('');
+      setPassword('');
+      setShowPassword(false);
+      setFieldsUnlocked(false);
+    }
+  }, [user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,6 +50,9 @@ export const LoginPage: React.FC = () => {
       const res = await signIn(email.trim(), password);
 
       if (res.success) {
+        setEmail('');
+        setPassword('');
+        setShowPassword(false);
         if (res.systemRole === 'SUPER_ADMIN') {
           navigate('/admin');
         } else if (res.systemRole === 'DEPARTMENT') {
@@ -51,7 +73,16 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-[#0B1426] text-[#f5f5f7] relative overflow-hidden transition-colors duration-200">
-      {/* Top Floating Theme Switcher */}
+      {/* Top Floating Navigation & Theme Switcher */}
+      <div className="absolute top-5 left-5 z-20">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-cyan-400/20 bg-[#0F1C36]/90 backdrop-blur-xl shadow-ios-pill text-xs font-medium text-slate-200 hover:text-white transition-all active:scale-95"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 text-[#FF5500]" />
+          <span>Official Portal</span>
+        </Link>
+      </div>
       <div className="absolute top-5 right-5 z-20">
         <button
           onClick={toggleTheme}
@@ -80,7 +111,7 @@ export const LoginPage: React.FC = () => {
       {/* Centered Command Card Surface */}
       <div className="relative w-full max-w-[440px] z-10">
         <div className="p-8 sm:p-9 rounded-[28px] border border-cyan-400/20 bg-[#0F1C36]/95 backdrop-blur-2xl shadow-2xl transition-colors duration-200">
-          
+
           {/* Brand Header */}
           <div className="flex flex-col items-center text-center mb-7">
             <SorynthLogo variant="symbol" size="md" className="mb-3" />
@@ -88,6 +119,11 @@ export const LoginPage: React.FC = () => {
             <p className="text-xs text-slate-400">
               Rescue Command &amp; Field Operator Portal
             </p>
+            {portalLabel && (
+              <span className="mt-2.5 inline-flex items-center px-3 py-1 rounded-full border border-[#FF5500]/40 bg-[#FF5500]/10 text-[#FF5500] text-[11px] font-bold uppercase tracking-wider">
+                {portalLabel}
+              </span>
+            )}
           </div>
 
           {/* Error Banner */}
@@ -101,7 +137,7 @@ export const LoginPage: React.FC = () => {
           )}
 
           {/* Sign In Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
             <div>
               <label className="block text-[11px] font-semibold text-[#a1a1a6] mb-1.5 uppercase tracking-wider">
                 Official Email
@@ -110,11 +146,15 @@ export const LoginPage: React.FC = () => {
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
+                  name="email"
                   required
+                  readOnly={!fieldsUnlocked}
+                  onFocus={() => setFieldsUnlocked(true)}
+                  onPointerDown={() => setFieldsUnlocked(true)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@sorynth.org or operator email"
-                  autoComplete="email"
+                  placeholder="Enter your official email"
+                  autoComplete="off"
                   className="w-full pl-10 pr-3.5 py-3 rounded-[14px] border border-cyan-400/20 bg-[#0b132b]/80 text-white text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/40 transition-all"
                 />
               </div>
@@ -128,11 +168,15 @@ export const LoginPage: React.FC = () => {
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
                   required
+                  readOnly={!fieldsUnlocked}
+                  onFocus={() => setFieldsUnlocked(true)}
+                  onPointerDown={() => setFieldsUnlocked(true)}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter security password"
-                  autoComplete="current-password"
+                  placeholder="PASSWORD"
+                  autoComplete="new-password"
                   className="w-full pl-10 pr-10 py-3 rounded-[14px] border border-cyan-400/20 bg-[#0b132b]/80 text-white text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/40 transition-all"
                 />
                 <button
@@ -168,7 +212,7 @@ export const LoginPage: React.FC = () => {
           {/* Access Policy Footer Notice */}
           <div className="mt-7 pt-5 border-t border-white/[0.08] text-center">
             <p className="text-[11px] text-ios-secondary leading-relaxed">
-              Operator accounts are provisioned exclusively by Super Administrators. Unregistered users cannot self-enroll.
+              Operator accounts are provisioned exclusively by ADMIN. Unregistered users cannot self-enroll.
             </p>
             <div className="mt-3 flex items-center justify-center gap-2 text-[10px] text-neutral-400 font-mono">
               <span className="w-1.5 h-1.5 rounded-full bg-ios-green" />

@@ -136,6 +136,7 @@ void main() {
         EmergencyStatus.transmittingViaLora,
         EmergencyStatus.relayReceived,
         EmergencyStatus.gatewayReceived,
+        EmergencyStatus.uploadedToServer,
         EmergencyStatus.rescueTeamAcknowledged,
         EmergencyStatus.inAction,
         EmergencyStatus.failed,
@@ -148,7 +149,6 @@ void main() {
       }
 
       final inactiveTerminalStatuses = [
-        EmergencyStatus.uploadedToServer,
         EmergencyStatus.resolved,
         EmergencyStatus.cancelled,
       ];
@@ -170,10 +170,10 @@ void main() {
   });
 
   group('B. Active Emergency Lifecycle, Storage & Notifier Synchronization', () {
-    test('App restart: Stale synced/cancelled alerts (like SOR950081) are cleared on load', () async {
+    test('App restart: Stale resolved/cancelled alerts (like SOR950081) are cleared on load', () async {
       final storage = OfflineStorageService(prefs);
-      // Simulate stale SOR950081 with status UPLOADED_TO_SERVER in storage
-      final staleAlert = createSampleEmergency('SOR950081', EmergencyStatus.uploadedToServer);
+      // Simulate stale SOR950081 with status RESOLVED in storage
+      final staleAlert = createSampleEmergency('SOR950081', EmergencyStatus.resolved);
       await storage.saveEmergency(staleAlert);
       await storage.saveActiveEmergencyId('SOR950081');
 
@@ -215,7 +215,7 @@ void main() {
       expect(storage.getActiveEmergencyId(), equals('SOR777777'));
     });
 
-    test('Successful sync: Clears active emergency from storage and sets notifier to null', () async {
+    test('Successful sync: Transitions offline emergency to uploadedToServer while keeping active tracking', () async {
       final storage = OfflineStorageService(prefs);
       final activeAlert = createSampleEmergency('SOR_SYNC_OK', EmergencyStatus.queuedLocally);
       await storage.saveEmergency(activeAlert);
@@ -236,14 +236,14 @@ void main() {
       await repo.syncPendingEmergencies();
       await Future<void>.delayed(Duration.zero);
 
-      // State becomes null
-      expect(notifier.state, isNull);
-      // Active ID is cleared
-      expect(storage.getActiveEmergencyId(), isNull);
+      // Active tracking remains intact until RESOLVED or CANCELLED
+      expect(notifier.state, isNotNull);
+      expect(notifier.state!.status, equals(EmergencyStatus.uploadedToServer));
       // Record is preserved in storage as UPLOADED_TO_SERVER
       final stored = storage.getEmergencyById('SOR_SYNC_OK');
       expect(stored, isNotNull);
       expect(stored!.status, equals(EmergencyStatus.uploadedToServer));
+      expect(stored.isGenuinelyActive, isTrue);
     });
 
     test('Failed sync: Keeps active emergency intact and pending', () async {
@@ -439,7 +439,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Active SOS card does NOT render if emergency was already synced (uploadedToServer)',
+    testWidgets('Active SOS card does NOT render if emergency is resolved',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1.0;
@@ -449,10 +449,10 @@ void main() {
       });
 
       final storage = OfflineStorageService(prefs);
-      // Emergency is synced
-      final syncedEmergency =
-          createSampleEmergency('SOR950081', EmergencyStatus.uploadedToServer);
-      await storage.saveEmergency(syncedEmergency);
+      // Emergency is resolved
+      final resolvedEmergency =
+          createSampleEmergency('SOR950081', EmergencyStatus.resolved);
+      await storage.saveEmergency(resolvedEmergency);
       // Attempting to set stale active ID
       await storage.saveActiveEmergencyId('SOR950081');
 

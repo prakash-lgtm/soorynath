@@ -18,6 +18,13 @@ class HomeScreen extends ConsumerWidget {
     final userProfile = ref.watch(userProfileProvider);
     final history = ref.watch(emergencyHistoryProvider);
     final activeEmergency = ref.watch(activeEmergencyProvider);
+    final EmergencyModel? displayActiveEmergency =
+        (activeEmergency != null && activeEmergency.isGenuinelyActive)
+            ? activeEmergency
+            : history.cast<EmergencyModel?>().firstWhere(
+                  (em) => em != null && em.isGenuinelyActive,
+                  orElse: () => null,
+                );
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -126,9 +133,9 @@ class HomeScreen extends ConsumerWidget {
 
               const SizedBox(height: 10),
 
-              // Active Emergency Banner (only genuinely active emergencies)
-              if (activeEmergency != null && activeEmergency.isGenuinelyActive) ...[
-                _buildActiveEmergencyBanner(context, activeEmergency),
+              // Single Active Emergency Banner (never duplicated)
+              if (displayActiveEmergency != null) ...[
+                _buildActiveEmergencyBanner(context, displayActiveEmergency),
                 const SizedBox(height: 12),
               ],
 

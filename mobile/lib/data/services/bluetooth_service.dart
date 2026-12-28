@@ -446,6 +446,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
   );
 
   fbp.BluetoothDevice? _connectedDevice;
+  fbp.BluetoothDevice? _activeRelayGatewayDevice;
   fbp.BluetoothCharacteristic? _txCharacteristic;
   fbp.BluetoothCharacteristic? _rxCharacteristic;
   StreamSubscription? _scanSubscription;
@@ -457,6 +458,23 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
   Completer<void>? _activeRelayDoneCompleter;
   Set<String> _excludedPeerIdsForScan = const {};
   SorynthPeerType _connectedPeerType = SorynthPeerType.unknown;
+
+  /// Preempts an active background `#RELAY_SYNC` connection so an urgent manual
+  /// SOS dispatch can immediately acquire the single BLE link on an ESP32 node.
+  Future<void> abortBackgroundRelay() async {
+    _isSosPipelineActive = true;
+    final done = _activeRelayDoneCompleter;
+    if (done != null && !done.isCompleted) {
+      done.complete();
+    }
+    final gwDev = _activeRelayGatewayDevice;
+    _activeRelayGatewayDevice = null;
+    if (gwDev != null) {
+      try {
+        await gwDev.disconnect().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+  }
 
   void setExcludedPeerIdsForScan(Iterable<String> ids) {
     _excludedPeerIdsForScan =
@@ -818,6 +836,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
       fbp.BluetoothDevice? fallbackDevice;
       SorynthDiscoveredPeer? fallbackPeer;
       int fallbackRssi = -999;
+      Timer? fallbackGraceTimer;
 
       _scanSubscription =
           fbp.FlutterBluePlus.scanResults.listen((results) async {
@@ -865,6 +884,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
 
           // Connect immediately to Tier-1 peers (online phone gateway or Node 1)
           if (classified.priorityRank <= 1) {
+            fallbackGraceTimer?.cancel();
             _isConnecting = true;
             _connectedPeerType = classified.type;
             matchedDevice = r.device;
@@ -877,7 +897,8 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
             return;
           }
 
-          // Otherwise retain highest-priority / strongest-RSSI fallback peer
+          // Otherwise retain highest-priority / strongest-RSSI fallback peer and
+          // connect after a 2.5s grace window if no Tier-1 peer appears.
           if (fallbackPeer == null ||
               classified.priorityRank < fallbackPeer!.priorityRank ||
               (classified.priorityRank == fallbackPeer!.priorityRank &&
@@ -886,6 +907,11 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
             fallbackDevice = r.device;
             fallbackRssi = r.rssi;
           }
+          fallbackGraceTimer ??= Timer(const Duration(milliseconds: 2500), () {
+            if (!scanCompleter.isCompleted && fallbackDevice != null) {
+              scanCompleter.complete(fallbackDevice);
+            }
+          });
         }
       });
 
@@ -896,6 +922,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
 
       matchedDevice =
           await scanCompleter.future.timeout(timeout, onTimeout: () => fallbackDevice);
+      fallbackGraceTimer?.cancel();
       if (matchedDevice == fallbackDevice && fallbackPeer != null) {
         _connectedPeerType = fallbackPeer!.type;
       }
@@ -1415,7 +1442,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
             'Payload transferred to ESP32 DTN buffer. Waiting LoRa mesh confirmation...');
 
         final result = await meshCompleter.future.timeout(
-          const Duration(seconds: 24),
+          const Duration(seconds: 40),
           onTimeout: () {
             if (gatewayAcked) {
               return BleTransmissionResult(
@@ -1490,7 +1517,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
   /// pulls queued `#RELAY#` SOS alerts, passes each to [onUploadRelayPacket], and sends `#RELAY_ACK#` back.
   Future<int> relayNearbyGatewayAlerts({
     required Future<bool> Function(BleRelayPacket packet) onUploadRelayPacket,
-    Duration scanDuration = const Duration(seconds: 5),
+    Duration scanDuration = const Duration(seconds: 4),
     Duration listenDuration = const Duration(seconds: 8),
   }) async {
     int relayedCount = 0;
@@ -1509,25 +1536,57 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
     if (targetGateway == null) {
       StreamSubscription? sub;
       final scanCompleter = Completer<fbp.BluetoothDevice?>();
+      fbp.BluetoothDevice? fallbackRelay;
+      int fallbackRank = 99;
+      int fallbackRssi = -999;
       try {
         sub = fbp.FlutterBluePlus.scanResults.listen((results) async {
           if (scanCompleter.isCompleted || _isSosPipelineActive) return;
           for (final r in results) {
-            if (isRelayBridgeAdvertisement(
-              advertisedName: r.advertisementData.advName,
-              platformName: r.device.platformName,
-              manufacturerData: r.advertisementData.manufacturerData,
-              serviceUuidStrings: r.advertisementData.serviceUuids
-                  .map((g) => g.toString())
-                  .toList(),
+            final pName = r.device.platformName;
+            final aName = r.advertisementData.advName;
+            final mfg = r.advertisementData.manufacturerData;
+            final serviceUuids = r.advertisementData.serviceUuids
+                .map((g) => g.toString())
+                .toList();
+            if (!isRelayBridgeAdvertisement(
+              advertisedName: aName,
+              platformName: pName,
+              manufacturerData: mfg,
+              serviceUuidStrings: serviceUuids,
             )) {
+              continue;
+            }
+            final upperCombined =
+                '${pName.toUpperCase()} ${aName.toUpperCase()}';
+            final mfgPayload = mfg[gatewayManufacturerId];
+            final isGateway = upperCombined.contains('GATEWAY') ||
+                upperCombined.contains('SORYNTH-GW') ||
+                upperCombined.startsWith('SORY-GW') ||
+                (mfgPayload != null &&
+                    mfgPayload.length >= gatewayManufacturerTag.length &&
+                    mfgPayload[0] == gatewayManufacturerTag[0] &&
+                    mfgPayload[1] == gatewayManufacturerTag[1]);
+            final rank = isGateway
+                ? 0
+                : (upperCombined.contains(AppConstants.esp32RelayPrefix)
+                    ? 1
+                    : 2);
+
+            if (rank == 0) {
               try {
                 await fbp.FlutterBluePlus.stopScan();
               } catch (_) {}
               if (!scanCompleter.isCompleted) {
                 scanCompleter.complete(r.device);
               }
-              break;
+              return;
+            }
+            if (rank < fallbackRank ||
+                (rank == fallbackRank && r.rssi > fallbackRssi)) {
+              fallbackRank = rank;
+              fallbackRssi = r.rssi;
+              fallbackRelay = r.device;
             }
           }
         });
@@ -1540,7 +1599,7 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
           androidScanMode: fbp.AndroidScanMode.lowLatency,
         );
         targetGateway = await scanCompleter.future
-            .timeout(scanDuration, onTimeout: () => null);
+            .timeout(scanDuration, onTimeout: () => fallbackRelay);
       } finally {
         await sub?.cancel();
         try {
@@ -1557,6 +1616,16 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
     final pendingUploads = <Future<void>>[];
     final relayDoneCompleter = Completer<void>();
     _activeRelayDoneCompleter = relayDoneCompleter;
+    _activeRelayGatewayDevice = targetGateway;
+    Timer? idleExtendTimer;
+    void resetIdleTimer() {
+      idleExtendTimer?.cancel();
+      idleExtendTimer = Timer(listenDuration, () {
+        if (!relayDoneCompleter.isCompleted) {
+          relayDoneCompleter.complete();
+        }
+      });
+    }
     try {
       if (!targetGateway.isConnected) {
         await targetGateway.connect(timeout: const Duration(seconds: 5));
@@ -1597,10 +1666,16 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
       rxSub = rxChar.onValueReceived.listen((bytes) {
         final raw = utf8.decode(bytes, allowMalformed: true).trim();
         if (raw == '#RELAY_EMPTY') {
+          idleExtendTimer?.cancel();
           if (!relayDoneCompleter.isCompleted) {
             relayDoneCompleter.complete();
           }
           return;
+        }
+        // Any valid incoming relay/part frame resets the idle window so multi-alert
+        // bursts are never cut off mid-transfer.
+        if (raw.startsWith('#RELAY#') || raw.startsWith('#RPART#')) {
+          resetIdleTimer();
         }
         final pkt = relayAssembler.acceptFrame(raw);
         if (pkt == null ||
@@ -1643,10 +1718,9 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
       });
       await gattWriteChain;
 
-      await Future.any([
-        relayDoneCompleter.future,
-        Future.delayed(listenDuration),
-      ]);
+      resetIdleTimer();
+      await relayDoneCompleter.future;
+      idleExtendTimer?.cancel();
       while (pendingUploads.isNotEmpty) {
         final batch = List<Future<void>>.from(pendingUploads);
         pendingUploads.clear();
@@ -1656,7 +1730,9 @@ class FlutterBluePlusBluetoothService implements BluetoothService {
       debugPrint('[HardwareBLE] Gateway relay bridge error: $e');
       rethrow;
     } finally {
+      idleExtendTimer?.cancel();
       _activeRelayDoneCompleter = null;
+      _activeRelayGatewayDevice = null;
       await rxSub?.cancel();
       try {
         await targetGateway.disconnect().timeout(const Duration(seconds: 3));

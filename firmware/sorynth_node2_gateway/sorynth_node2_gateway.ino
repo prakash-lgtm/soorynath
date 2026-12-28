@@ -128,12 +128,8 @@ bool loraReady = false;
 unsigned long nextBeaconMs = 0;
 
 bool autoWifiScanActive = false;
+bool allowOpenWifi = false; // Opt-in via OPEN_WIFI:ON to avoid rogue APs / captive portals
 unsigned long nextWifiSearchMs = 0;
-volatile bool bleScanRunning = false;
-volatile bool bleScanDoneFlag = false;
-volatile int lastBtFoundCount = 0;
-volatile int lastBtBestRssi = -120;
-char lastBtBestName[32] = "";
 unsigned long nextBleSearchMs = 0;
 
 portMUX_TYPE gwMux = portMUX_INITIALIZER_UNLOCKED;
@@ -161,6 +157,8 @@ bool postToSupabaseRpc(const DtnMessage &msg);
 void postRelayTelemetryToSupabase(const String &emergencyUuid, const DtnMessage &msg);
 void forwardViaBleRelay(const DtnMessage &msg);
 void handleSerialCommands();
+void pollGatewayLoRa();
+static uint16_t gwCrc16Ibm(const uint8_t *data, size_t len);
 String jsonEscape(const String &input);
 String extractJsonString(const String &json, const char *key);
 double extractJsonDouble(const String &json, const char *key, double fallback);
@@ -395,7 +393,7 @@ class RelayServerCallbacks : public BLEServerCallbacks {
         portENTER_CRITICAL(&gwMux);
         pendingGwBleConnEvent = -1;
         portEXIT_CRITICAL(&gwMux);
-        server->startAdvertising();
+        // Advertising restart is performed strictly in loop() (never inside BTC_TASK).
     }
 };
 
@@ -494,7 +492,7 @@ void sendLoRaPacket(const String &pkt) {
     LoRa.endPacket(true); // Non-blocking TX keeps BLE Relay, OLED, & Serial alive at SF12
     delay(2);
     unsigned long txStart = millis();
-    while ((millis() - txStart < 11000UL) &&
+    while ((millis() - txStart < 15000UL) &&
            ((millis() - txStart < 50UL) || isSx1278Transmitting())) {
         processGatewayBleEvents();
         handleSerialCommands();
@@ -504,7 +502,7 @@ void sendLoRaPacket(const String &pkt) {
         }
         delay(10);
     }
-    if (millis() - txStart >= 11000UL) {
+    if (millis() - txStart >= 15000UL) {
         LoRa.idle();
     }
     // Re-arm RX immediately in LoRa 0.8.0 RX_SINGLE state (avoids RX_CONTINUOUS->RX_SINGLE thrash)
@@ -513,7 +511,7 @@ void sendLoRaPacket(const String &pkt) {
 }
 
 void sendLoRaAck(const String &msgId, int hops) {
-    delay(120);
+    delay(60);
     String ackPacket = "<LORA_ACK>#" + msgId + "#" + myNodeId + "#GATEWAY#" + String(hops);
     Serial.print(F("[LoRa TX ACK] "));
     Serial.println(ackPacket);
@@ -521,12 +519,12 @@ void sendLoRaAck(const String &msgId, int hops) {
 }
 
 void sendLoRaBackendAck(const String &msgId) {
-    delay(120);
+    delay(60);
     String ackPacket = "<LORA_BACKEND_ACK>#" + msgId + "#" + myNodeId + "#OK";
     Serial.print(F("[LoRa TX BACKEND ACK] "));
     Serial.println(ackPacket);
     sendLoRaPacket(ackPacket);
-    delay(250);
+    delay(120);
     sendLoRaPacket(ackPacket); // Dual broadcast for RF reliability
 }
 
@@ -553,13 +551,23 @@ void queueDtnMessage(const String &msgId, int hopCount, const String &originId,
         }
     }
     if (slot < 0) {
-        Serial.println(F("[DTN Queue] Full; overwriting oldest entry."));
+        // Evict oldest queued message instead of always overwriting slot 0.
         slot = 0;
+        unsigned long oldest = dtnQueue[0].timestamp;
+        for (int i = 1; i < MAX_QUEUE_SIZE; i++) {
+            if (dtnQueue[i].timestamp < oldest) {
+                oldest = dtnQueue[i].timestamp;
+                slot = i;
+            }
+        }
+        Serial.printf("[DTN Queue] Full; overwriting oldest entry (slot %d).\n", slot);
     }
 
     String fullPath = pathCsv;
-    if (fullPath.length() > 0) fullPath += ",";
-    fullPath += myNodeId;
+    if (fullPath != myNodeId && !fullPath.endsWith("," + myNodeId)) {
+        if (fullPath.length() > 0) fullPath += ",";
+        fullPath += myNodeId;
+    }
 
     dtnQueue[slot].active = true;
     dtnQueue[slot].messageId = msgId;
@@ -734,9 +742,9 @@ bool postToSupabaseRpc(const DtnMessage &msg) {
     }
 
     WiFiClientSecure client;
-    client.setInsecure(); // Allows HTTPS resilience across Supabase certificate renewals
+    client.setInsecure(); // Root CA not pinned offline (CDN cert rotation resilience)
     HTTPClient http;
-    http.setTimeout(5000);
+    http.setTimeout(4000);
 
     if (!http.begin(client, targetUrl)) {
         Serial.println(F("[SUPABASE] HTTPClient begin() failed."));
@@ -747,13 +755,18 @@ bool postToSupabaseRpc(const DtnMessage &msg) {
     http.addHeader("apikey", DEFAULT_SUPABASE_ANON);
     http.addHeader("Authorization", String("Bearer ") + DEFAULT_SUPABASE_ANON);
 
+    pollGatewayLoRa();
     Serial.println("[SUPABASE] POST " + targetUrl);
     int code = http.POST(rpcBody);
     String resp = http.getString();
     http.end();
+    pollGatewayLoRa();
 
     Serial.printf("[SUPABASE] HTTP %d -> %s\n", code, resp.c_str());
-    bool ok = (code >= 200 && code < 300) && (resp.indexOf("\"success\":true") >= 0 || resp.indexOf("\"success\": true") >= 0);
+    bool hasSuccess = (resp.indexOf("\"success\":true") >= 0 || resp.indexOf("\"success\": true") >= 0);
+    bool hasError = (resp.indexOf("\"error\":") >= 0 && resp.indexOf("\"error\":null") < 0 && resp.indexOf("\"error\": null") < 0);
+    bool hasFailedStatus = (resp.indexOf("\"status\":\"FAILED\"") >= 0 || resp.indexOf("\"status\":\"ERROR\"") >= 0 || resp.indexOf("\"status\":\"CANCELLED\"") >= 0);
+    bool ok = (code >= 200 && code < 300) && hasSuccess && !hasError && !hasFailedStatus;
 
     if (ok && gatewayId.length() > 0 && gatewayToken.length() >= 8) {
         String emUuid = extractJsonString(resp, "emergency_id");
@@ -817,10 +830,52 @@ void sendBleRelayNotify(const String &msg) {
 
 void forwardViaBleRelay(const DtnMessage &msg) {
     if (!pTxCharacteristic || !relayPhoneConnected) return;
-    String relayFrame = "#RELAY#" + msg.messageId + "#" + String(msg.hopCount) + "#" +
-                        msg.relayPathCsv + "#" + msg.payloadJson;
-    sendBleRelayNotify(relayFrame);
-    Serial.println("[BLE Relay] Pushed SOS frame to Relay Phone: " + msg.messageId);
+    String full = "#RELAY#" + msg.messageId + "#" + String(msg.hopCount) + "#" +
+                  msg.relayPathCsv + "#" + msg.payloadJson;
+    const size_t maxNotifyBytes = 160;
+    if (full.length() <= maxNotifyBytes) {
+        sendBleRelayNotify(full);
+        Serial.println("[BLE Relay] Pushed SOS frame to Relay Phone: " + msg.messageId);
+        return;
+    }
+    size_t headerOverhead = 20 + msg.messageId.length();
+    size_t chunkCap = (maxNotifyBytes > headerOverhead + 16) ? (maxNotifyBytes - headerOverhead) : 24;
+    size_t totalLen = full.length();
+    int totalParts = 0;
+    size_t offset = 0;
+    while (offset < totalLen) {
+        size_t end = offset + chunkCap;
+        if (end > totalLen) end = totalLen;
+        while (end < totalLen && end > offset && ((uint8_t)full[end] & 0xC0) == 0x80) {
+            end--;
+        }
+        if (end == offset) end = min(offset + chunkCap, totalLen);
+        totalParts++;
+        offset = end;
+        if (totalParts > 32) {
+            Serial.println("[BLE Relay] SOS payload too large for #RPART# chunking: " + msg.messageId);
+            return;
+        }
+    }
+    offset = 0;
+    int partIdx = 0;
+    while (offset < totalLen) {
+        size_t end = offset + chunkCap;
+        if (end > totalLen) end = totalLen;
+        while (end < totalLen && end > offset && ((uint8_t)full[end] & 0xC0) == 0x80) {
+            end--;
+        }
+        if (end == offset) end = min(offset + chunkCap, totalLen);
+        partIdx++;
+        String chunk = full.substring(offset, end);
+        offset = end;
+        uint16_t crc = gwCrc16Ibm((const uint8_t *)chunk.c_str(), chunk.length());
+        char crcHex[5];
+        snprintf(crcHex, sizeof(crcHex), "%04X", crc);
+        sendBleRelayNotify("#RPART#" + msg.messageId + "#" + String(partIdx) + "/" + String(totalParts) + "#" + chunk + "#" + String(crcHex));
+        if (partIdx < totalParts) delay(45);
+    }
+    Serial.printf("[BLE Relay] Pushed %d #RPART# frames for %s\n", totalParts, msg.messageId.c_str());
 }
 
 void markDtnDelivered(int i, const char *viaLabel) {
@@ -834,30 +889,6 @@ void markDtnDelivered(int i, const char *viaLabel) {
     if (strcmp(viaLabel, "BLE Relay") == 0 && countPendingQueue() == 0) {
         sendBleRelayNotify("#RELAY_EMPTY");
     }
-}
-
-void gwBleScanCompleteCb(BLEScanResults results) {
-    int cnt = results.getCount();
-    int bestRssi = -120;
-    String bestLabel = "";
-    for (int i = 0; i < cnt; i++) {
-        BLEAdvertisedDevice dev = results.getDevice(i);
-        int rssi = dev.getRSSI();
-        if (rssi > bestRssi) {
-            bestRssi = rssi;
-            String n = String(dev.getName().c_str());
-            if (n.length() == 0) n = String(dev.getAddress().toString().c_str());
-            bestLabel = n;
-        }
-    }
-    lastBtFoundCount = cnt;
-    lastBtBestRssi = bestRssi;
-    memset((void *)lastBtBestName, 0, sizeof(lastBtBestName));
-    if (bestLabel.length() > 0) {
-        strncpy(lastBtBestName, bestLabel.c_str(), sizeof(lastBtBestName) - 1);
-    }
-    bleScanRunning = false;
-    bleScanDoneFlag = true;
 }
 
 void startAutoWifiSignalSearch(unsigned long now) {
@@ -914,15 +945,15 @@ void processAutoWifiSearch() {
         Serial.printf("[WIFI AUTO] Saved SSID '%s' detected (%d dBm) - connecting!\n", wifiSsid.c_str(), savedRssi);
         WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
         setOledState("WIFI CONNECT...", "AP:" + wifiSsid.substring(0, 12), "");
-    } else if (bestOpenSsid.length() > 0) {
+    } else if (allowOpenWifi && bestOpenSsid.length() > 0) {
         Serial.printf("[WIFI AUTO] Connecting to open Wi-Fi '%s' (%d dBm) for emergency uplink!\n",
                       bestOpenSsid.c_str(), bestOpenRssi);
         WiFi.begin(bestOpenSsid.c_str());
         setOledState("OPEN WIFI TRY", "AP:" + bestOpenSsid.substring(0, 12),
                      " CONNECTING OPEN WIFI " + bestOpenSsid + " ");
     } else {
-        Serial.println(F("[WIFI AUTO] No saved or open Wi-Fi in range; using BLE Relay + waiting."));
-        WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+        Serial.println(F("[WIFI AUTO] Saved SSID not in range (use OPEN_WIFI:ON to allow open APs); pausing Wi-Fi scan so BLE stays responsive."));
+        WiFi.disconnect(false);
     }
     if (!relayPhoneConnected) {
         BLEDevice::startAdvertising();
@@ -933,16 +964,7 @@ void startAutoBleSignalSearch(unsigned long now) {
     nextBleSearchMs = now + 15000UL;
     if (!relayPhoneConnected) {
         BLEDevice::startAdvertising();
-    }
-}
-
-void processAutoBleSearchResult() {
-    // Only invoked if an async scan completes; never call startAdvertising() on every loop() tick.
-    if (bleScanDoneFlag) {
-        bleScanDoneFlag = false;
-        if (!relayPhoneConnected) {
-            BLEDevice::startAdvertising();
-        }
+        Serial.println(F("[BLE RELAY] Refreshed BLE advertising for nearby Relay Phone."));
     }
 }
 
@@ -1141,7 +1163,7 @@ void processGatewayBleEvents() {
     } else if (connEvt < 0) {
         setOledState("GATEWAY READY", buildGatewayInfoLine(), "");
         Serial.println(F("[BLE RELAY] Relay Phone Disconnected."));
-        BLEDevice::startAdvertising();
+        // Single advertising restart happens in loop() to avoid double Bluedroid restarts.
     }
 
     for (int processed = 0; processed < 8; processed++) {
@@ -1236,6 +1258,14 @@ void handleSerialCommands() {
     } else if (cmd.equalsIgnoreCase("SCAN_BT")) {
         nextBleSearchMs = millis();
         startAutoBleSignalSearch(millis());
+    } else if (cmd.equalsIgnoreCase("OPEN_WIFI:ON")) {
+        allowOpenWifi = true;
+        cfgPrefs.putBool("openwifi", true);
+        Serial.println(F("[CONFIG] Open Wi-Fi emergency fallback ENABLED."));
+    } else if (cmd.equalsIgnoreCase("OPEN_WIFI:OFF")) {
+        allowOpenWifi = false;
+        cfgPrefs.putBool("openwifi", false);
+        Serial.println(F("[CONFIG] Open Wi-Fi emergency fallback DISABLED."));
     } else if (cmd.startsWith("URL:")) {
         backendUrl = cmd.substring(4);
         backendUrl.trim();
@@ -1277,7 +1307,7 @@ void handleSerialCommands() {
         Serial.println("  GW Auth    : " + (gatewayId.length() > 0 ? gatewayId : "Not provisioned (submit_sos_alert active)"));
         Serial.println("  LoRa Radio : " + String(loraReady ? "OK (433MHz SF12 BW125 CR4/8 +20dBm)" : "FAILED"));
         Serial.println("  BLE Relay  : " + String(relayPhoneConnected ? "CONNECTED" : "ADVERTISING"));
-        Serial.printf ("  BT Nearby  : %d device(s)\n", lastBtFoundCount);
+        Serial.println("  Open Wi-Fi : " + String(allowOpenWifi ? "ENABLED" : "DISABLED"));
         Serial.println("  DTN Pending: " + String(countPendingQueue()));
         Serial.println(F("-------------------------------------\n"));
     }
@@ -1308,6 +1338,7 @@ void setup() {
 
     wifiSsid = cfgPrefs.getString("ssid", DEFAULT_WIFI_SSID);
     wifiPass = cfgPrefs.getString("pass", DEFAULT_WIFI_PASS);
+    allowOpenWifi = cfgPrefs.getBool("openwifi", false);
     backendUrl = cfgPrefs.getString("url", "");
     gatewayId = cfgPrefs.getString("gwid", "");
     gatewayToken = cfgPrefs.getString("gwtok", "");
@@ -1451,9 +1482,9 @@ void loop() {
         digitalWrite(STATUS_LED, LOW);
     }
 
-    // Watchdog if a relay phone hangs idle > 30s without sending ACK
+    // Watchdog if a relay phone hangs idle > 18s without sending ACK
     if (relayPhoneConnected && pServer != nullptr &&
-        (now - relayPhoneConnectedAtMs > 30000UL)) {
+        (now - relayPhoneConnectedAtMs > 18000UL)) {
         Serial.println(F("[BLE RELAY] Idle relay watchdog releasing link for advertising."));
         relayPhoneConnectedAtMs = now;
         pServer->disconnect(pServer->getConnId());
@@ -1500,18 +1531,17 @@ void loop() {
     // 4. Listen for incoming LoRa packets
     pollGatewayLoRa();
 
-    // 5. Async Wi-Fi + Bluetooth signal search when pending SOS needs uplink
+    // 5. Async Wi-Fi + BLE advertising refresh when pending SOS needs uplink
     processAutoWifiSearch();
-    processAutoBleSearchResult();
     if (pendingNow > 0 && WiFi.status() != WL_CONNECTED) {
-        if (!autoWifiScanActive && !bleScanRunning && (long)(now - nextWifiSearchMs) >= 0) {
+        if (!autoWifiScanActive && (long)(now - nextWifiSearchMs) >= 0) {
             startAutoWifiSignalSearch(now);
-        } else if (!relayPhoneConnected && !autoWifiScanActive && !bleScanRunning && (long)(now - nextBleSearchMs) >= 0) {
+        } else if (!relayPhoneConnected && !autoWifiScanActive && (long)(now - nextBleSearchMs) >= 0) {
             startAutoBleSignalSearch(now);
         }
     }
 
-    // 6. Broadcast periodic Gateway Discovery Beacon (25-32s keeps SF12 airtime clear)
+    // 6. Broadcast periodic Gateway Discovery Beacon (50-65s slashes SF12 collisions by >50%)
     // Defer up to 6s if SX1278 has a valid LoRa header RX in progress.
     static unsigned long beaconDeferStartMs = 0;
     if (loraReady && (long)(now - nextBeaconMs) >= 0) {
@@ -1525,7 +1555,7 @@ void loop() {
         }
         if ((long)(now - nextBeaconMs) >= 0) {
             beaconDeferStartMs = 0;
-            nextBeaconMs = now + 25000UL + random(0, 7000);
+            nextBeaconMs = now + 50000UL + random(0, 15000);
             int uplinkReady = (WiFi.status() == WL_CONNECTED || relayPhoneConnected) ? 1 : 0;
             String beacon = "<LORA_BEACON>#" + myNodeId + "#GW#" + String(uplinkReady);
             Serial.println("[LoRa TX BEACON] " + beacon);

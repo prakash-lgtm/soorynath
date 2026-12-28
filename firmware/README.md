@@ -10,11 +10,7 @@ This directory contains the Arduino/ESP32 firmware implementing the **SORYNTH** 
    - **Optional GNSS GPS**: Non-blocking NMEA parser on `UART2` (`RX=16, TX=17 @ 9600`), plus NVS fallback to last genuine GPS fix synced from phone.
    - **DTN Store-Carry-Forward Queue**: Persisted in ESP32 NVS Flash; listens for `<LORA_BEACON>` neighbor discovery packets and forwards queued SOS alerts when a Relay or Gateway enters RF range.
 
-2. **`sorynth_relay_node/sorynth_relay_node.ino`** *(Intermediate Mesh Repeater)*
-   - Listens on `433 MHz` for `<LORA_SOS2>` / `<LORA_SOS>` frames, validates hop limit (`TTL=5`) and loop prevention, returns `<LORA_ACK>`, persists in NVS DTN queue, and forwards with randomized anti-collision backoff.
-   - Also advertises BLE (`SORYNTH-RL-XXXX`) for nearby relay phone handoff (`#RELAY#`).
-
-3. **`sorynth_node2_gateway/sorynth_node2_gateway.ino`** *(LoRa Internet Gateway)*
+2. **`sorynth_node2_gateway/sorynth_node2_gateway.ino`** *(LoRa Internet Gateway)*
    - Receives LoRa SOS packets, captures `RSSI` and `SNR`, returns `<LORA_ACK>`, and stores alerts in persistent NVS DTN queue.
    - **Direct Cloud Uplink**: Sends HTTPS `POST` to Supabase RPC `submit_sos_alert` (and `ingest_lora_relay_packet` when `GW:id,token` is provisioned).
    - **BLE Relay Phone Handoff**: Advertises `SORYNTH-GW-NODE2` so a nearby phone with mobile data can upload queued alerts if Wi-Fi is unavailable.
@@ -22,7 +18,7 @@ This directory contains the Arduino/ESP32 firmware implementing the **SORYNTH** 
 
 ## 2. Long-Range LoRa RF Profile (`433 MHz` Max-Range Mode)
 
-All three sketches share the exact synchronized maximum-range SX1278 RF configuration (~157 dB link budget, `+17 dB+` over default SF7):
+Both sketches share the exact synchronized maximum-range SX1278 RF configuration (~157 dB link budget, `+17 dB+` over default SF7):
 - **Frequency**: `433 MHz` (`LORA_BAND = 433E6`)
 - **Spreading Factor**: `SF12` (`LORA_SF = 12`, `-137 dBm` sensitivity, LowDataRateOptimize auto-enabled)
 - **Bandwidth**: `125 kHz` (`LORA_BW = 125E3`, XO-crystal tolerant)
@@ -46,7 +42,7 @@ All three sketches share the exact synchronized maximum-range SX1278 RF configur
 | `SOS_BTN` | `4` (or `0` BOOT) | Physical SOS Button (to GND) |
 | `GPS_RX / TX` | `16 / 17` | Optional NEO-6M GPS |
 
-## 3. Compiling & Uploading via `arduino-cli`
+## 4. Compiling & Uploading via `arduino-cli`
 
 Use `PartitionScheme=huge_app` (required for Node 2 Wi-Fi + TLS + BLE + LoRa):
 
@@ -59,7 +55,7 @@ $CLI = "$env:LOCALAPPDATA\Programs\Arduino IDE\resources\app\lib\backend\resourc
 & $CLI upload  --fqbn esp32:esp32:esp32:PartitionScheme=huge_app -p COM6 firmware\sorynth_node2_gateway
 ```
 
-## 4. Serial Monitor Runtime Configuration (`115200` baud)
+## 5. Serial Monitor Runtime Configuration (`115200` baud)
 
 - **Node 1 (`COM5`)**: `SOS`, `SOS:Trapped hiker`, `LOC:12.914142,74.856012`, `STATUS`, `CLEAR_QUEUE`
-- **Node 2 (`COM6`)**: `WIFI:MyHotspot,MyPassword`, `GW:ESP32_GW_01,<token>`, `STATUS`, `TEST_SOS`, `CLEAR_QUEUE`
+- **Node 2 (`COM6`)**: `WIFI:MyHotspot,MyPassword`, `OPEN_WIFI:ON` / `OPEN_WIFI:OFF` (off by default), `GW:ESP32_GW_01,<token>`, `STATUS`, `TEST_SOS`, `CLEAR_QUEUE`

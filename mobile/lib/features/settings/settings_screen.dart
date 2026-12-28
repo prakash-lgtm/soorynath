@@ -409,11 +409,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     Divider(height: 1, color: borderColor),
 
                     SwitchListTile.adaptive(
-                      title: Text('Auto-LoRa Radio Fallback', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: primaryTextColor)),
-                      subtitle: Text('Automatically transmit via ESP32 LoRa when offline', style: TextStyle(fontSize: 12, color: secondaryTextColor)),
+                      title: Text('Auto BLE / LoRa Fallback', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: primaryTextColor)),
+                      subtitle: Text('Automatically relay via nearby BLE phones or ESP32 LoRa when offline', style: TextStyle(fontSize: 12, color: secondaryTextColor)),
                       value: settings.autoLoRaFallbackEnabled,
                       activeTrackColor: AppColors.primaryBlue,
                       onChanged: (val) => notifier.updateAutoLoRaFallback(val),
+                    ),
+                    Divider(height: 1, color: borderColor),
+
+                    SwitchListTile.adaptive(
+                      title: Text('Bluetooth Mesh Relay Participation', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: primaryTextColor)),
+                      subtitle: Text('Allow this phone to forward nearby offline SOS alerts via BLE', style: TextStyle(fontSize: 12, color: secondaryTextColor)),
+                      value: settings.meshRelayParticipate,
+                      activeTrackColor: AppColors.primaryBlue,
+                      onChanged: (val) => notifier.updateMeshRelayParticipate(val),
                     ),
                     Divider(height: 1, color: borderColor),
 

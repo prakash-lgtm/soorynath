@@ -56,6 +56,8 @@ class EmergencyRepository {
   bool _isSyncing = false;
   bool _isRelaying = false;
   bool _meshBridgeEnabled = true;
+  bool _userMeshRelayEnabled = true;
+  bool _autoFailoverEnabled = true;
   int _dispatchEpoch = 0;
   DateTime? _lastRelayScanAt;
   final Map<String, DateTime> _bleRetryNextAt = {};
@@ -78,6 +80,31 @@ class EmergencyRepository {
 
   void setMeshBridgeEnabled(bool enabled) {
     _meshBridgeEnabled = enabled;
+  }
+
+  void setAutoFailoverEnabled(bool enabled) {
+    _autoFailoverEnabled = enabled;
+  }
+
+  void setUserMeshRelayEnabled(bool enabled) {
+    if (_userMeshRelayEnabled == enabled) return;
+    _userMeshRelayEnabled = enabled;
+    final peripheral = _bleMeshPeripheral;
+    if (peripheral == null) return;
+    if (!enabled) {
+      unawaited(peripheral.stop());
+    } else {
+      unawaited(_startPeripheralIfSupported());
+    }
+  }
+
+  Future<void> _markDeliveredEverywhere(String emergencyId) async {
+    if (emergencyId.isEmpty) return;
+    await _storageService.markEmergencyIdDelivered(emergencyId);
+    final peripheral = _bleMeshPeripheral;
+    if (peripheral != null) {
+      await peripheral.markDeliveredInNative(emergencyId);
+    }
   }
 
   void _notifyEmergencyUpdated(EmergencyModel updated) {
@@ -114,16 +141,19 @@ class EmergencyRepository {
     unawaited(_syncPendingEmergenciesAtStartup());
 
     // Continuously run distributed outbox + mesh bridge in live app mode.
+    // Keep interval >= 12s to stay well below Android's 5-scans-per-30s BLE throttle
+    // so manual SOS scans are never silently dropped by the OS.
     if (enablePeriodicGatewayBridge) {
       unawaited(_startPeripheralIfSupported());
       _relayBridgeTimer = Timer.periodic(
-        const Duration(seconds: 6),
+        const Duration(seconds: 12),
         (_) => unawaited(_triggerMeshGatewayBridge()),
       );
     }
   }
 
   Future<void> _startPeripheralIfSupported() async {
+    if (!_userMeshRelayEnabled) return;
     final peripheral = _bleMeshPeripheral;
     if (peripheral == null) return;
     final online = await _connectivityService.checkActualInternetReachability();
@@ -135,6 +165,8 @@ class EmergencyRepository {
     );
     await _drainNativeBackgroundQueue();
   }
+
+  Future<void> drainNativeBackgroundQueue() => _drainNativeBackgroundQueue();
 
   Future<void> _drainNativeBackgroundQueue() async {
     final peripheral = _bleMeshPeripheral;
@@ -200,7 +232,7 @@ class EmergencyRepository {
   /// Immediately scans for a nearby Node 2 Gateway (`SORYNTH-GW-`) and
   /// relays any queued `#RELAY#` alerts to Supabase, bypassing the background cooldown.
   Future<int> scanAndBridgeNearbyGatewayNow() async {
-    if (!_meshBridgeEnabled || _isRelaying) return 0;
+    if (!_meshBridgeEnabled || !_userMeshRelayEnabled || _isRelaying) return 0;
     if (!_canStartGatewayRelay) {
       return 0;
     }
@@ -227,13 +259,13 @@ class EmergencyRepository {
   }
 
   Future<void> _triggerMeshGatewayBridge() async {
-    if (!_meshBridgeEnabled || _isRelaying) return;
+    if (!_meshBridgeEnabled || !_userMeshRelayEnabled || _isRelaying) return;
     if (!_canStartGatewayRelay) {
       return;
     }
     final now = DateTime.now();
     if (_lastRelayScanAt != null &&
-        now.difference(_lastRelayScanAt!) < const Duration(seconds: 5)) {
+        now.difference(_lastRelayScanAt!) < const Duration(seconds: 10)) {
       return;
     }
     _isRelaying = true;
@@ -394,6 +426,10 @@ class EmergencyRepository {
     if (emergency.status == EmergencyStatus.gatewayReceived ||
         emergency.status == EmergencyStatus.relayReceived ||
         emergency.status == EmergencyStatus.transmittingViaLora) {
+      final isPhonePeerPath = emergency.relayPath.any((p) {
+        final u = p.toUpperCase();
+        return u.startsWith('PH_') || u.contains('SORYNTH-PEER');
+      });
       return [
         SosTransmissionStep(
           stepNumber: 1,
@@ -418,21 +454,25 @@ class EmergencyRepository {
           stepNumber: 4,
           title: 'Internet Transmission',
           detail:
-              'Skipped: Offline mode active (No cellular or Wi-Fi connectivity). Initiating offline LoRa failover.',
+              'Skipped: Offline mode active (No cellular or Wi-Fi connectivity). Initiating offline BLE/LoRa failover.',
           isCompleted: false,
         ),
-        const SosTransmissionStep(
+        SosTransmissionStep(
           stepNumber: 5,
-          title: 'Hardware LoRa Failover',
-          detail: 'Connected to Physical SORYNTH ESP32 Node',
+          title: 'BLE / LoRa Failover',
+          detail: isPhonePeerPath
+              ? 'Connected to nearby SORYNTH BLE Relay Phone'
+              : 'Connected to Physical SORYNTH ESP32 Node',
           isCompleted: true,
         ),
         SosTransmissionStep(
           stepNumber: 6,
-          title: 'LoRa Mesh Relay Propagation',
+          title: 'Mesh Relay Propagation',
           detail: emergency.status == EmergencyStatus.gatewayReceived
               ? 'Packet received by Gateway (${emergency.hopCount} hops verified)'
-              : 'Relayed via LoRa mesh (${emergency.hopCount} hops)',
+              : (isPhonePeerPath
+                  ? 'Relayed via Bluetooth LE phone mesh (${emergency.hopCount} hops)'
+                  : 'Relayed via LoRa mesh (${emergency.hopCount} hops)'),
           isCompleted: emergency.status == EmergencyStatus.gatewayReceived,
           isInProgress: emergency.status != EmergencyStatus.gatewayReceived,
         ),
@@ -512,13 +552,13 @@ class EmergencyRepository {
       ),
       const SosTransmissionStep(
         stepNumber: 5,
-        title: 'Hardware LoRa Failover',
-        detail: 'Connecting to ESP32 transceiver via BLE...',
+        title: 'BLE / LoRa Failover',
+        detail: 'Scanning for nearby SORYNTH BLE phone or ESP32 node...',
       ),
       const SosTransmissionStep(
         stepNumber: 6,
-        title: 'LoRa Mesh Relay Propagation',
-        detail: 'Transmitting packet over 433MHz LoRa mesh...',
+        title: 'Mesh Relay Propagation',
+        detail: 'Forwarding packet via BLE phone relay or 433MHz LoRa mesh...',
       ),
     ];
 
@@ -659,7 +699,32 @@ class EmergencyRepository {
       yield steps;
     }
 
-    // STEP 5: ESP32 Bluetooth Low Energy Connection
+    // STEP 5: BLE Phone Relay / ESP32 LoRa Failover
+    if (!_autoFailoverEnabled) {
+      currentEmergency = currentEmergency.copyWith(
+        status: EmergencyStatus.queuedLocally,
+        wasQueuedOffline: true,
+        communicationMethod: CommunicationMethod.internet,
+      );
+      await _storageService.saveEmergency(currentEmergency);
+      onEmergencyUpdated(currentEmergency);
+
+      steps[4] = steps[4].copyWith(
+        isFailed: true,
+        isInProgress: false,
+        detail:
+            'Auto BLE / LoRa fallback is disabled in Settings. Alert queued locally for upload when internet returns.',
+      );
+      steps[5] = steps[5].copyWith(
+        isFailed: true,
+        isInProgress: false,
+        detail:
+            'Mesh relay skipped: Enable Auto BLE / LoRa Fallback in Settings to relay offline.',
+      );
+      yield steps;
+      return;
+    }
+
     steps[4] = steps[4].copyWith(isInProgress: true);
     yield steps;
 
@@ -739,9 +804,13 @@ class EmergencyRepository {
     _meshBridgeEnabled = false;
     try {
       await _bluetoothService.stopScan();
-      // Give any finishing background relay loop a brief moment to unwind before scanning
-      for (int waitIdx = 0; waitIdx < 6 && _isRelaying; waitIdx++) {
-        await Future.delayed(const Duration(milliseconds: 50));
+      if (bleForPerm is FlutterBluePlusBluetoothService) {
+        await bleForPerm.abortBackgroundRelay();
+      }
+      // Wait up to 4s for an in-flight background relay loop to release the radio
+      // (returns immediately when idle).
+      for (int waitIdx = 0; waitIdx < 40 && _isRelaying; waitIdx++) {
+        await Future.delayed(const Duration(milliseconds: 100));
       }
       if (_bluetoothService.currentTelemetry.status ==
               BleConnectionStatus.transmitting ||
@@ -758,8 +827,8 @@ class EmergencyRepository {
       }
       if (_bluetoothService.currentTelemetry.status !=
           BleConnectionStatus.connected) {
-        // Scan up to 6s, preferring online SORYNTH phones / Node 1, with relay fallback
-        await _bluetoothService.startScan(timeout: const Duration(seconds: 6));
+        // Scan up to 10s so ESP32 nodes finishing SF12 TX / re-advertising are caught reliably.
+        await _bluetoothService.startScan(timeout: const Duration(seconds: 10));
       }
       if (myEpoch != _dispatchEpoch) return;
 
@@ -789,17 +858,26 @@ class EmergencyRepository {
         return;
       }
 
+      final connectedName = _bluetoothService.currentTelemetry.deviceName ?? '';
+      final upperConnected = connectedName.toUpperCase();
+      final isPhonePeer = upperConnected.contains('PH_') ||
+          upperConnected.contains('SORYNTH-PEER');
+      final peerLabel = connectedName.isNotEmpty
+          ? connectedName
+          : (isPhonePeer ? 'SORYNTH Relay Phone' : 'ESP32');
+
       steps[4] = steps[4].copyWith(
         isCompleted: true,
         isInProgress: false,
-        detail:
-            'Connected to Physical SORYNTH ESP32 Node (${_bluetoothService.currentTelemetry.deviceName ?? "ESP32"})',
+        detail: isPhonePeer
+            ? 'Connected to Nearby SORYNTH BLE Relay Phone ($peerLabel)'
+            : 'Connected to Physical SORYNTH ESP32 Node ($peerLabel)',
       );
 
       steps[5] = steps[5].copyWith(isInProgress: true);
       yield steps;
 
-      // STEP 6: LoRa Radio & Mesh Relay Propagation
+      // STEP 6: BLE Phone Mesh / LoRa Radio & Mesh Relay Propagation
       currentEmergency = currentEmergency.copyWith(
         status: EmergencyStatus.transmittingViaLora,
       );
@@ -815,9 +893,9 @@ class EmergencyRepository {
       if (myEpoch != _dispatchEpoch) return;
 
       if (bleResult.isSuccess) {
-        // Real BLE connection and successful hardware acknowledgement verified!
+        // Real BLE connection and successful hardware/peer acknowledgement verified!
         // If hopCount > 1, mesh forwarding was confirmed (LORA_RELAY).
-        // If hopCount <= 1, direct ESP32 transceiver ACK was confirmed (BLUETOOTH_LORA).
+        // If hopCount <= 1, direct BLE/ESP32 transceiver ACK was confirmed (BLUETOOTH_LORA).
         final confirmedMethod =
             (bleResult.hopCount > 1 || bleResult.relayNodes.length > 1)
                 ? CommunicationMethod.loraRelay
@@ -832,7 +910,7 @@ class EmergencyRepository {
         await _storageService.saveEmergency(currentEmergency);
         if (bleResult.finalStatus == EmergencyStatus.uploadedToServer) {
           await _storageService.clearActiveEmergency();
-          await _storageService.markEmergencyIdDelivered(currentEmergency.emergencyId);
+          await _markDeliveredEverywhere(currentEmergency.emergencyId);
           _notifyEmergencyUpdated(currentEmergency);
         }
         onEmergencyUpdated(currentEmergency);
@@ -944,7 +1022,7 @@ class EmergencyRepository {
           );
 
           await _storageService.saveEmergency(synced);
-          await _storageService.markEmergencyIdDelivered(em.emergencyId);
+          await _markDeliveredEverywhere(em.emergencyId);
           if (_storageService.getActiveEmergencyId() == em.emergencyId) {
             await _storageService.clearActiveEmergency();
           }
@@ -1063,7 +1141,7 @@ class EmergencyRepository {
       try {
         final res = await _supabaseService.submitSosAlert(inbound);
         if (isServerAcknowledgementConfirmed(res)) {
-          await _storageService.markEmergencyIdDelivered(inbound.emergencyId);
+          await _markDeliveredEverywhere(inbound.emergencyId);
           await _updateLocalCopyAsDelivered(inbound);
           if (!_relayBridgeController.isClosed) {
             _relayBridgeController.add(1);
@@ -1125,7 +1203,7 @@ class EmergencyRepository {
         final res = await _supabaseService.submitSosAlert(em);
         if (isServerAcknowledgementConfirmed(res)) {
           uploaded++;
-          await _storageService.markEmergencyIdDelivered(em.emergencyId);
+          await _markDeliveredEverywhere(em.emergencyId);
           await _storageService.removeRelayTransitItem(em.emergencyId);
           await _updateLocalCopyAsDelivered(em);
         }
@@ -1142,7 +1220,7 @@ class EmergencyRepository {
   /// Automatically retries pending local and carried SOS alerts over BLE when offline
   /// with exponential backoff and hop/loop bounds, transmitting back-to-back over one BLE session.
   Future<int> forwardOfflineEmergenciesOverBle() async {
-    if (_isSosPipelineActiveCheck) return 0;
+    if (!_autoFailoverEnabled || _isSosPipelineActiveCheck) return 0;
     final bleDriver = _bluetoothService;
     if (bleDriver is FlutterBluePlusBluetoothService &&
         !(await bleDriver.ensureBleRuntimePermissions(prompt: false))) {
@@ -1222,7 +1300,7 @@ class EmergencyRepository {
             forwardedCount++;
             _bleRetryNextAt.remove(item.emergencyId);
             _bleRetryAttempts.remove(item.emergencyId);
-            await _storageService.markEmergencyIdDelivered(item.emergencyId);
+            await _markDeliveredEverywhere(item.emergencyId);
             await _updateLocalCopyAsDelivered(
               item.copyWith(
                 hopCount: result.hopCount,
@@ -1306,17 +1384,31 @@ class EmergencyRepository {
           if (_storageService.isEmergencyMarkedDelivered(pkt.messageId)) {
             return true; // Duplicate prevention: ACK sender without double upload
           }
-          final bridgedEmergency = EmergencyModel.fromCompactMeshPayload(
+          var bridgedEmergency = EmergencyModel.fromCompactMeshPayload(
             pkt.payload,
             fallbackId: pkt.messageId,
             hopCountOverride: pkt.hopCount,
             relayPathOverride: pkt.relayPath,
             status: EmergencyStatus.gatewayReceived,
           );
+          final gpsService = _gpsService;
+          if (!bridgedEmergency.hasValidCoordinates && gpsService != null) {
+            try {
+              final peerGps = await gpsService.getCachedLastKnownGps();
+              if (peerGps != null &&
+                  (peerGps.latitude != 0.0 || peerGps.longitude != 0.0)) {
+                bridgedEmergency = bridgedEmergency.copyWith(
+                  latitude: peerGps.latitude,
+                  longitude: peerGps.longitude,
+                  accuracy: peerGps.accuracy < 50.0 ? 50.0 : peerGps.accuracy,
+                );
+              }
+            } catch (_) {}
+          }
           final res = await _supabaseService.submitSosAlert(bridgedEmergency);
           final confirmed = isServerAcknowledgementConfirmed(res);
           if (confirmed) {
-            await _storageService.markEmergencyIdDelivered(pkt.messageId);
+            await _markDeliveredEverywhere(pkt.messageId);
             await _updateLocalCopyAsDelivered(bridgedEmergency);
           }
           return confirmed;

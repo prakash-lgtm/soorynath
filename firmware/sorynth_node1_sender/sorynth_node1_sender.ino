@@ -131,7 +131,7 @@ bool oldDeviceConnected = false;
 unsigned long lastBleAdvActionMs = 0;
 unsigned long lastBleActivityMs = 0;
 unsigned long bleConnectedAtMs = 0;
-const unsigned long BLE_IDLE_RELEASE_MS = 38000UL;
+const unsigned long BLE_IDLE_RELEASE_MS = 18000UL;
 
 // BLE Reassembly State (accessed strictly from loop() only)
 String currentMessageId = "";
@@ -862,13 +862,14 @@ bool pollLoRaTxComplete() {
     if (idx >= 0 && idx < MAX_DTN_QUEUE && dtnQueue[idx].active) {
         DtnSosItem &item = dtnQueue[idx];
         item.txAttempts++;
-        // Exponential backoff prevents stale queue entries from jamming fresh back-to-back SOS alerts.
-        unsigned long backoffMs = (item.txAttempts == 1) ? 14000UL :
-                                  ((item.txAttempts == 2) ? 24000UL :
-                                  ((item.txAttempts == 3) ? 45000UL : 90000UL));
-        item.nextTxMs = millis() + backoffMs + random(400, 1400);
-        // Mandatory post-TX RX quiet window so Node 1 hears Node 2 <LORA_ACK>/<LORA_BACKEND_ACK>.
-        globalNextLoRaTxMs = millis() + 6500UL;
+        // Exponential backoff with wider random jitter breaks repeated SF12 collisions
+        // while keeping first retry responsive (10s -> 18s -> 32s -> 60s).
+        unsigned long backoffMs = (item.txAttempts == 1) ? 10000UL :
+                                  ((item.txAttempts == 2) ? 18000UL :
+                                  ((item.txAttempts == 3) ? 32000UL : 60000UL));
+        item.nextTxMs = millis() + backoffMs + random(500, 2500);
+        // Post-TX RX quiet window so Node 1 hears Node 2 <LORA_ACK>/<LORA_BACKEND_ACK>.
+        globalNextLoRaTxMs = millis() + 4500UL;
 
         sendBleNotify("#ACK#" + item.msgId + "#LORA_SENT#OK");
         setOledState(item.relayedAcked ? "RELAYED WAIT GW" : "DTN CARRY",
@@ -975,13 +976,16 @@ void handleIncomingLoRaPacket(const String &incoming, int rssi, float snr) {
                 globalNextLoRaTxMs = millis() + 4500UL;
                 saveDtnSlotToNvs(i);
 
+                bool isGatewayAck = (stage == "GATEWAY");
                 Serial.printf("[MESH] Hop ACK for %s from %s (%s, %d hops)\n",
                               msgId.c_str(), peerId.c_str(), stage.c_str(), hops);
-                setOledState(stage == "GATEWAY" ? "GW RECEIVED" : "RELAYED MESH",
+                setOledState(isGatewayAck ? "GW RECEIVED" : "RELAYED MESH",
                              peerId + " " + String(rssi) + "dB",
                              " SOS " + msgId + " ACCEPTED BY " + peerId + " ");
 
-                sendBleNotify("#ACK#" + msgId + "#NODE2_CONFIRMED#OK#" + peerId + "#" + String(hops) + "#" + String(rssi));
+                sendBleNotify("#ACK#" + msgId +
+                              (isGatewayAck ? "#NODE2_CONFIRMED#OK#" : "#RELAY_STORED#OK#") +
+                              peerId + "#" + String(hops) + "#" + String(rssi));
                 break;
             }
         }
@@ -1308,7 +1312,17 @@ void setup() {
 
     pService->start();
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
-    pAdvertising->addServiceUUID(SERVICE_UUID);
+    // Split flags + 128-bit Service UUID (21B <= 31B cap) from device name in Scan Response
+    BLEAdvertisementData advData;
+    advData.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
+    advData.setCompleteServices(BLEUUID(SERVICE_UUID));
+    pAdvertising->setAdvertisementData(advData);
+
+    BLEAdvertisementData scanRespData;
+    scanRespData.setName("SORYNTH-NODE1");
+    scanRespData.addTxPower();
+    pAdvertising->setScanResponseData(scanRespData);
+
     pAdvertising->setScanResponse(true);
     pAdvertising->setMinInterval(0x20);
     pAdvertising->setMaxInterval(0x40);

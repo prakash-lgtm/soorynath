@@ -13,15 +13,15 @@ SORYNTH is a multi-tier emergency SOS platform designed for disaster zones and d
    ├── Online ──────────────────────────────► [Supabase Cloud RPC: submit_sos_alert] ──► [Rescue Command Dashboard]
    └── Offline Failover (BLE GATT 6E400001 + CRC-16/IBM #SORYNTH# chunks)
          ├──► [Nearby SORYNTH Phone] (Android Foreground BLE GATT Server + Headless Uploader / DTN Queue)
-         └──► [ESP32 Node 1 Sender] ──(433 MHz LoRa SF12)──► [Relay Node] ──► [ESP32 Node 2 Gateway]
-                                                                                  ├── Wi-Fi Direct ──► [Supabase]
-                                                                                  └── BLE #RELAY#  ──► [Nearby Online Phone] ──► [Supabase]
+         └──► [ESP32 Node 1 Sender] ──(433 MHz LoRa SF12)──► [ESP32 Node 2 Gateway]
+                                                                ├── Wi-Fi Direct ──► [Supabase]
+                                                                └── BLE #RELAY#  ──► [Nearby Online Phone] ──► [Supabase]
 ```
 
 ### Delivery & Failover Tiers
 1. **Direct Cloud Dispatch**: Uploads SOS coordinates, accuracy (`±m`), emergency type, and notes straight to Supabase (`submit_sos_alert`).
 2. **Phone-to-Phone BLE Mesh (`SorynthMeshForegroundService`)**: Every SORYNTH phone runs an Android Foreground Service hosting a BLE GATT Server + Advertiser (`PH_XXXX`). Offline phones push CRC-16/IBM chunked SOS packets to nearby SORYNTH phones; online peers upload headlessly even if the app UI is closed, while offline peers store packets in a durable DTN transit queue for later sync or relay.
-3. **433 MHz LoRa Multi-Hop Radio Mesh (`firmware/`)**: Hardware ESP32 + SX1278 nodes (`Node 1` → `Relay` → `Node 2 Gateway`) carry compact SOS payloads over long-range `SF12 / 125 kHz / CR 4/8 / +20 dBm` LoRa radio with hop tracking (`TTL=5`), duplicate suppression, and `<LORA_ACK>` / `<LORA_BACKEND_ACK>` verification.
+3. **433 MHz LoRa Radio Link (`firmware/`)**: Hardware ESP32 + SX1278 nodes (`Node 1` Sender → `Node 2` Gateway) carry compact SOS payloads over long-range `SF12 / 125 kHz / CR 4/8 / +20 dBm` LoRa radio with hop tracking (`TTL=5`), duplicate suppression, and `<LORA_ACK>` / `<LORA_BACKEND_ACK>` verification.
 
 ---
 
@@ -41,9 +41,8 @@ SORYNTH/
 │   ├── src/sql/                # Supabase RBAC & trigger SQL migrations
 │   └── README.md               # Dashboard modules & backend setup
 │
-└── firmware/                   # Arduino/ESP32 sketches for SX1278 433 MHz LoRa mesh
+└── firmware/                   # Arduino/ESP32 sketches for SX1278 433 MHz LoRa link
     ├── sorynth_node1_sender/   # Victim field node (BLE GATT + button/serial SOS + NVS DTN queue)
-    ├── sorynth_relay_node/     # Intermediate LoRa repeater + BLE relay handoff
     ├── sorynth_node2_gateway/  # LoRa-to-Supabase Wi-Fi gateway + BLE #RELAY# server
     └── README.md               # Hardware pinout, RF profile & arduino-cli upload guide
 ```
@@ -89,7 +88,6 @@ Use `PartitionScheme=huge_app` with `arduino-cli` (or Arduino IDE) for ESP32 Dev
 ```powershell
 $CLI = "$env:LOCALAPPDATA\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
 & $CLI compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app firmware\sorynth_node1_sender
-& $CLI compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app firmware\sorynth_relay_node
 & $CLI compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app firmware\sorynth_node2_gateway
 ```
 

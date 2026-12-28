@@ -12,6 +12,7 @@ import '../../data/services/bluetooth_service.dart';
 import '../../data/services/connectivity_service.dart';
 import '../../data/services/gps_service.dart';
 import '../../data/services/offline_storage_service.dart';
+import '../../data/services/settings_service.dart';
 import '../../data/services/supabase_service.dart';
 
 // -----------------------------------------------------------------------------
@@ -100,6 +101,7 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
     peerId: storage.getOrCreatePeerNodeId(),
     isAlreadyDelivered: (id) => storage.isEmergencyMarkedDelivered(id),
     onInboundEmergency: (packet) => repo.handleInboundBleMeshEmergency(packet),
+    onBeforeRelaySync: () => repo.drainNativeBackgroundQueue(),
     onProvidePendingRelayItems: () => storage
         .getRelayTransitQueue()
         .where((e) => !storage.isEmergencyMarkedDelivered(e.emergencyId))
@@ -107,6 +109,7 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
     onRelayAcked: (emergencyId) async {
       await storage.markEmergencyIdDelivered(emergencyId);
       await storage.removeRelayTransitItem(emergencyId);
+      await bleMeshPeripheral.markDeliveredInNative(emergencyId);
       final local = storage.getEmergencyById(emergencyId);
       if (local != null && !local.isServerConfirmed) {
         final synced = local.copyWith(
@@ -138,6 +141,20 @@ final emergencyRepositoryProvider = Provider<EmergencyRepository>((ref) {
     bleMeshPeripheral: bleMeshPeripheral,
     enablePeriodicGatewayBridge: isLiveRuntime,
   );
+
+  // Sync user Settings toggles live without recreating the repository.
+  final initialSettings = ref.read(settingsProvider);
+  repo.setAutoFailoverEnabled(initialSettings.autoLoRaFallbackEnabled);
+  repo.setUserMeshRelayEnabled(initialSettings.meshRelayParticipate);
+  ref.listen<SorynthSettings>(settingsProvider, (prev, next) {
+    if (prev?.autoLoRaFallbackEnabled != next.autoLoRaFallbackEnabled) {
+      repo.setAutoFailoverEnabled(next.autoLoRaFallbackEnabled);
+    }
+    if (prev?.meshRelayParticipate != next.meshRelayParticipate) {
+      repo.setUserMeshRelayEnabled(next.meshRelayParticipate);
+    }
+  });
+
   ref.onDispose(() => repo.dispose());
   return repo;
 });

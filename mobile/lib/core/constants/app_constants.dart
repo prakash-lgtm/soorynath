@@ -99,7 +99,7 @@ enum EmergencyType {
 
 enum CommunicationMethod {
   internet('INTERNET', 'Cellular / Wi-Fi Cloud Direct'),
-  bluetoothLora('BLUETOOTH_LORA', 'ESP32 BLE Direct Transceiver'),
+  bluetoothLora('BLUETOOTH_LORA', 'Bluetooth LE / ESP32 Direct Relay'),
   loraRelay('LORA_RELAY', 'Mesh Forwarding via Multi-Hop Relays'),
   hybrid('HYBRID', 'Automatic Dual-Mode Failover');
 

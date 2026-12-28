@@ -41,6 +41,7 @@ class BleMeshPeripheralService {
   final bool Function(String emergencyId)? isAlreadyDelivered;
   final Future<BleMeshInboundAck> Function(EmergencyModel packet)?
       onInboundEmergency;
+  final Future<void> Function()? onBeforeRelaySync;
   final List<EmergencyModel> Function()? onProvidePendingRelayItems;
   final Future<void> Function(String emergencyId)? onRelayAcked;
   final Future<void> Function(String emergencyId, bool delivered)? onNativeSync;
@@ -53,6 +54,7 @@ class BleMeshPeripheralService {
     required this.peerId,
     this.isAlreadyDelivered,
     this.onInboundEmergency,
+    this.onBeforeRelaySync,
     this.onProvidePendingRelayItems,
     this.onRelayAcked,
     this.onNativeSync,
@@ -120,6 +122,19 @@ class BleMeshPeripheralService {
     } catch (e) {
       debugPrint('[BleMeshPeripheral] drainNativeQueue failed: $e');
       return const [];
+    }
+  }
+
+  Future<void> markDeliveredInNative(String emergencyId) async {
+    if (kIsWeb || emergencyId.isEmpty) return;
+    try {
+      await _method.invokeMethod<bool>('markDelivered', {
+        'emergencyId': emergencyId,
+      });
+    } on MissingPluginException {
+      // Non-Android / unit test environment
+    } catch (e) {
+      debugPrint('[BleMeshPeripheral] markDelivered failed: $e');
     }
   }
 
@@ -216,6 +231,8 @@ class BleMeshPeripheralService {
 
     // 1. Central peer requests queued relay alerts (`#RELAY_SYNC`)
     if (frame.toUpperCase() == '#RELAY_SYNC') {
+      // Drain any SOS captured headlessly while UI was closed before serving queue
+      await onBeforeRelaySync?.call();
       final items = onProvidePendingRelayItems?.call() ?? const [];
       if (items.isEmpty) {
         await sendNotify('#RELAY_EMPTY');

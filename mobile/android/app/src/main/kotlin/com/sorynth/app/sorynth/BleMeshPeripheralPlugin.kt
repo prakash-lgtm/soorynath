@@ -83,6 +83,16 @@ class BleMeshPeripheralPlugin(
                 val drained = SorynthMeshForegroundService.drainNativeQueue(context.applicationContext)
                 result.success(drained)
             }
+            "markDelivered" -> {
+                val emergencyId = call.argument<String>("emergencyId") ?: ""
+                if (emergencyId.isNotEmpty()) {
+                    SorynthMeshForegroundService.markDeliveredAndRemove(
+                        context.applicationContext,
+                        emergencyId
+                    )
+                }
+                result.success(true)
+            }
             "stop" -> {
                 SorynthMeshForegroundService.stopService(context.applicationContext)
                 result.success(true)

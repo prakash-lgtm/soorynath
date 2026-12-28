@@ -145,7 +145,7 @@ class SorynthMeshForegroundService : Service() {
                 svc.applyRuntimeState(
                     peerId = resolvedPeerId,
                     isOnline = isOnline ?: svc.checkSystemOnline(),
-                    totalPendingCount = (pendingCount ?: 0) + svc.nativeQueueSize()
+                    dartPendingCount = pendingCount
                 )
                 return true
             }
@@ -165,8 +165,51 @@ class SorynthMeshForegroundService : Service() {
                     context.startService(intent)
                 }
                 true
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("SorynthMeshSvc", "Failed to start foreground service: ${e.message}")
                 false
+            }
+        }
+
+        fun markDeliveredAndRemove(context: Context, emergencyId: String) {
+            if (emergencyId.isBlank()) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(PREFS_NAME) {
+                // Add to delivered ledger
+                val deliveredArr = try {
+                    JSONArray(prefs.getString(KEY_DELIVERED_IDS, "[]") ?: "[]")
+                } catch (_: Exception) {
+                    JSONArray()
+                }
+                val updatedDelivered = JSONArray()
+                updatedDelivered.put(emergencyId)
+                for (i in 0 until deliveredArr.length()) {
+                    if (updatedDelivered.length() >= 64) break
+                    val s = deliveredArr.optString(i, "")
+                    if (s.isNotEmpty() && !s.equals(emergencyId, ignoreCase = true)) {
+                        updatedDelivered.put(s)
+                    }
+                }
+                // Remove from native queue
+                val queueArr = try {
+                    JSONArray(prefs.getString(KEY_NATIVE_QUEUE, "[]") ?: "[]")
+                } catch (_: Exception) {
+                    JSONArray()
+                }
+                val updatedQueue = JSONArray()
+                for (i in 0 until queueArr.length()) {
+                    val existing = queueArr.optJSONObject(i) ?: continue
+                    if (!existing.optString("id", "").equals(emergencyId, ignoreCase = true)) {
+                        updatedQueue.put(existing)
+                    }
+                }
+                prefs.edit()
+                    .putString(KEY_DELIVERED_IDS, updatedDelivered.toString())
+                    .putString(KEY_NATIVE_QUEUE, updatedQueue.toString())
+                    .apply()
+            }
+            instance?.let { svc ->
+                svc.refreshAdvertisementState(svc.checkSystemOnline())
             }
         }
 
@@ -225,6 +268,12 @@ class SorynthMeshForegroundService : Service() {
     private var currentIsOnline = false
     @Volatile
     private var uiPendingCount = 0
+    @Volatile
+    private var lastAdvPeerId = ""
+    @Volatile
+    private var lastAdvIsOnline = false
+    @Volatile
+    private var lastAdvPendingCount = -1
 
     private val connectedDevices = ConcurrentHashMap<String, BluetoothDevice>()
     private val subscribedAddresses = ConcurrentHashMap.newKeySet<String>()
@@ -332,8 +381,9 @@ class SorynthMeshForegroundService : Service() {
                         checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED)
                 val svcType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     if (hasBtConnect) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                        // Use connectedDevice only when Bluetooth permissions are granted so
+                        // BOOT_COMPLETED auto-start works on Android 15/16 without dataSync limits.
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                     } else {
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                     }
@@ -348,10 +398,13 @@ class SorynthMeshForegroundService : Service() {
             } else {
                 startForeground(NOTIF_ID, notification)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("SorynthMeshSvc", "startForeground with type failed: ${e.message}")
             try {
                 startForeground(NOTIF_ID, notification)
-            } catch (_: Exception) {}
+            } catch (e2: Exception) {
+                android.util.Log.w("SorynthMeshSvc", "Fallback startForeground failed: ${e2.message}")
+            }
         }
     }
 
@@ -409,7 +462,7 @@ class SorynthMeshForegroundService : Service() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 val online = hasInternetCapability(caps)
                 if (online != currentIsOnline) {
-                    applyRuntimeState(currentPeerId, online, uiPendingCount + nativeQueueSize())
+                    refreshAdvertisementState(online)
                 }
                 if (online) {
                     workerExecutor.execute { flushNativeQueueToSupabase() }
@@ -419,7 +472,7 @@ class SorynthMeshForegroundService : Service() {
             override fun onLost(network: Network) {
                 val online = checkSystemOnline()
                 if (online != currentIsOnline) {
-                    applyRuntimeState(currentPeerId, online, uiPendingCount + nativeQueueSize())
+                    refreshAdvertisementState(online)
                 }
             }
         }
@@ -452,14 +505,22 @@ class SorynthMeshForegroundService : Service() {
         }
     }
 
-    fun applyRuntimeState(peerId: String, isOnline: Boolean, totalPendingCount: Int) {
-        val effectivePending = maxOf(totalPendingCount, nativeQueueSize())
-        val changed = (peerId != currentPeerId) ||
-            (isOnline != currentIsOnline) ||
-            (effectivePending != uiPendingCount)
+    private fun totalPendingCount(): Int = (uiPendingCount + nativeQueueSize()).coerceIn(0, 255)
+
+    fun applyRuntimeState(peerId: String, isOnline: Boolean, dartPendingCount: Int? = null) {
         currentPeerId = peerId
+        if (dartPendingCount != null) {
+            uiPendingCount = dartPendingCount.coerceAtLeast(0)
+        }
+        refreshAdvertisementState(isOnline)
+    }
+
+    fun refreshAdvertisementState(isOnline: Boolean) {
+        val effectivePending = totalPendingCount()
+        val changed = (currentPeerId != lastAdvPeerId) ||
+            (isOnline != lastAdvIsOnline) ||
+            (effectivePending != lastAdvPendingCount)
         currentIsOnline = isOnline
-        uiPendingCount = effectivePending
         if (gattServer == null || !isAdvertising) {
             ensureGattAndAdvertising()
         } else if (changed) {
@@ -525,7 +586,7 @@ class SorynthMeshForegroundService : Service() {
         ) {
             try {
                 if (characteristic.uuid == TX_CHAR_UUID) {
-                    val info = "#PEER#$currentPeerId#${if (currentIsOnline) 1 else 0}#${maxOf(uiPendingCount, nativeQueueSize())}"
+                    val info = "#PEER#$currentPeerId#${if (currentIsOnline) 1 else 0}#${totalPendingCount()}"
                     val bytes = info.toByteArray(StandardCharsets.UTF_8)
                     val slice = if (offset < bytes.size) bytes.copyOfRange(offset, bytes.size) else ByteArray(0)
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
@@ -681,7 +742,7 @@ class SorynthMeshForegroundService : Service() {
 
     private fun buildPrimaryAdvData(): AdvertiseData {
         val onlineByte: Byte = if (currentIsOnline) 1 else 0
-        val pendingCount = maxOf(uiPendingCount, nativeQueueSize()).coerceIn(0, 255).toByte()
+        val pendingCount = totalPendingCount().toByte()
         val mfgData = byteArrayOf(0x50, 0x48, onlineByte, pendingCount)
 
         return AdvertiseData.Builder()
@@ -697,6 +758,9 @@ class SorynthMeshForegroundService : Service() {
         return try {
             try { adv.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
             adv.startAdvertising(buildAdvertiseSettings(), buildPrimaryAdvData(), advertiseCallback)
+            lastAdvPeerId = currentPeerId
+            lastAdvIsOnline = currentIsOnline
+            lastAdvPendingCount = totalPendingCount()
             true
         } catch (_: SecurityException) {
             false
@@ -719,6 +783,9 @@ class SorynthMeshForegroundService : Service() {
                 .build()
 
             adv.startAdvertising(buildAdvertiseSettings(), buildPrimaryAdvData(), scanResp, advertiseCallback)
+            lastAdvPeerId = currentPeerId
+            lastAdvIsOnline = currentIsOnline
+            lastAdvPendingCount = totalPendingCount()
             true
         } catch (_: SecurityException) {
             false
@@ -728,6 +795,8 @@ class SorynthMeshForegroundService : Service() {
     }
 
     private fun closeGattServerOnly() {
+        notifyWatchdogs.values.forEach { mainHandler.removeCallbacks(it) }
+        notifyWatchdogs.clear()
         try { gattServer?.close() } catch (_: Exception) {}
         gattServer = null
         txCharacteristic = null
@@ -736,6 +805,7 @@ class SorynthMeshForegroundService : Service() {
         notifyQueues.clear()
         notifyInFlight.clear()
         preparedBuffers.clear()
+        lastAdvPendingCount = -1
     }
 
     private fun stopAdvAndGatt() {
@@ -857,6 +927,59 @@ class SorynthMeshForegroundService : Service() {
         return crc and 0xFFFF
     }
 
+    private fun formatCrcHex(crc: Int): String = "%04X".format(Locale.US, crc and 0xFFFF)
+
+    private fun firstNonEmpty(obj: JSONObject, keys: List<String>, fallback: String = ""): String {
+        for (k in keys) {
+            val v = obj.optString(k, "").trim()
+            if (v.isNotEmpty() && !v.equals("null", ignoreCase = true)) {
+                return v
+            }
+        }
+        return fallback
+    }
+
+    /**
+     * Formats `#RELAY#<msgId>#<hops>#<pathCsv>#<json>` if within [maxNotifyBytes],
+     * otherwise splits into CRC-16/IBM `#RPART#<msgId>#<seq>/<total>#<chunk>#<crc4>`
+     * frames matching Dart's `RelayPartAssembler`.
+     */
+    private fun buildRelayPushFrames(
+        msgId: String,
+        hops: Int,
+        pathCsv: String,
+        payloadJson: String,
+        maxNotifyBytes: Int
+    ): List<String> {
+        val safeMax = maxNotifyBytes.coerceIn(50, 180)
+        val full = "#RELAY#$msgId#$hops#$pathCsv#$payloadJson"
+        val rawBytes = full.toByteArray(StandardCharsets.UTF_8)
+        if (rawBytes.size <= safeMax) {
+            return listOf(full)
+        }
+        val headerOverhead = 20 + msgId.length
+        val safeChunk = (safeMax - headerOverhead).coerceAtLeast(16)
+        val chunks = ArrayList<String>()
+        var offset = 0
+        while (offset < rawBytes.size) {
+            var end = minOf(offset + safeChunk, rawBytes.size)
+            while (end < rawBytes.size && end > offset && (rawBytes[end].toInt() and 0xC0) == 0x80) {
+                end--
+            }
+            if (end == offset) end = minOf(offset + safeChunk, rawBytes.size)
+            chunks.add(String(rawBytes, offset, end - offset, StandardCharsets.UTF_8))
+            offset = end
+        }
+        val total = chunks.size
+        val frames = ArrayList<String>(total)
+        for (i in 0 until total) {
+            val seq = i + 1
+            val crc = formatCrcHex(calculateCrc16Ibm(chunks[i].toByteArray(StandardCharsets.UTF_8)))
+            frames.add("#RPART#$msgId#$seq/$total#${chunks[i]}#$crc")
+        }
+        return frames
+    }
+
     private fun handleHeadlessFrame(peerAddress: String, rawFrame: String) {
         val frame = rawFrame.trim()
         if (frame.isEmpty() || frame == "#DISCONNECT#" || frame.startsWith("#LOC#")) return
@@ -867,13 +990,19 @@ class SorynthMeshForegroundService : Service() {
                 sendNotification(peerAddress, "#RELAY_EMPTY")
                 return
             }
+            val mtu = deviceMtu[peerAddress] ?: 23
+            val maxNotifyBytes = if (mtu >= 63) (mtu - 3).coerceAtMost(180) else 180
             for (i in 0 until items.length()) {
                 val obj = items.optJSONObject(i) ?: continue
-                val id = obj.optString("id", obj.optString("emergency_code", ""))
+                val id = firstNonEmpty(obj, listOf("id", "emergency_code", "emergency_id"))
+                if (id.isEmpty()) continue
                 val hops = obj.optInt("hops", 1)
-                val path = obj.optString("relay_path_csv", currentPeerId)
-                sendNotification(peerAddress, "#RELAY#$id#$hops#$path#${obj.toString()}")
-                try { Thread.sleep(160) } catch (_: InterruptedException) {}
+                val path = firstNonEmpty(obj, listOf("relay_path_csv"), currentPeerId)
+                val relayFrames = buildRelayPushFrames(id, hops, path, obj.toString(), maxNotifyBytes)
+                for (rf in relayFrames) {
+                    sendNotification(peerAddress, rf)
+                    try { Thread.sleep(110) } catch (_: InterruptedException) {}
+                }
             }
             return
         }
@@ -887,7 +1016,8 @@ class SorynthMeshForegroundService : Service() {
                 if (nativeQueueSize() == 0) {
                     sendNotification(peerAddress, "#RELAY_EMPTY")
                 }
-                applyRuntimeState(currentPeerId, checkSystemOnline(), nativeQueueSize())
+                refreshAdvertisementState(checkSystemOnline())
+                notifyUiNativeSync(ackId, delivered = true)
             }
             return
         }
@@ -998,7 +1128,7 @@ class SorynthMeshForegroundService : Service() {
             removeFromNativeQueue(msgId)
             sendNotification(peerAddress, "#ACK#$msgId#BACKEND_DELIVERED#OK#$currentPeerId#$nextHops")
             updateNotificationText("Relayed SOS $msgId to cloud")
-            applyRuntimeState(currentPeerId, true, uiPendingCount + nativeQueueSize())
+            refreshAdvertisementState(true)
             notifyUiNativeSync(msgId, delivered = true)
             return
         }
@@ -1006,7 +1136,7 @@ class SorynthMeshForegroundService : Service() {
         saveToNativeQueue(msgId, obj)
         sendNotification(peerAddress, "#ACK#$msgId#RELAY_STORED#OK#$currentPeerId#$nextHops")
         updateNotificationText("Carrying ${nativeQueueSize()} offline SOS packet(s)")
-        applyRuntimeState(currentPeerId, online, uiPendingCount + nativeQueueSize())
+        refreshAdvertisementState(online)
         notifyUiNativeSync(msgId, delivered = false)
     }
 
@@ -1059,11 +1189,11 @@ class SorynthMeshForegroundService : Service() {
         return try {
             val body = JSONObject().apply {
                 put("p_emergency_code", msgId)
-                put("p_sender_name", obj.optString("n", obj.optString("sender_name", obj.optString("victim_name", "Civilian"))))
-                val phoneVal = obj.optString("p", obj.optString("sender_phone", obj.optString("phone", "")))
+                put("p_sender_name", firstNonEmpty(obj, listOf("n", "sender_name", "victim_name"), "Civilian"))
+                val phoneVal = firstNonEmpty(obj, listOf("p", "sender_phone", "phone"))
                 put("p_sender_phone", if (phoneVal.isNotEmpty()) phoneVal else JSONObject.NULL)
-                put("p_emergency_type", obj.optString("t", obj.optString("emergency_type", "OTHER")))
-                put("p_custom_message", obj.optString("m", obj.optString("custom_message", obj.optString("message", "SOS Alert via Phone Mesh"))))
+                put("p_emergency_type", firstNonEmpty(obj, listOf("t", "emergency_type"), "OTHER"))
+                put("p_custom_message", firstNonEmpty(obj, listOf("m", "custom_message", "message"), "SOS Alert via Phone Mesh"))
                 put("p_latitude", obj.optDouble("lat", obj.optDouble("latitude", 0.0)))
                 put("p_longitude", obj.optDouble("lng", obj.optDouble("longitude", 0.0)))
                 val accVal = obj.optDouble("acc", obj.optDouble("accuracy_meters", -1.0))
@@ -1096,7 +1226,10 @@ class SorynthMeshForegroundService : Service() {
             }
             if (code !in 200..299) return false
             val parsed = JSONObject(respText)
-            parsed.optBoolean("success", false)
+            if (!parsed.optBoolean("success", false)) return false
+            if (parsed.has("error") && !parsed.isNull("error")) return false
+            val statusStr = parsed.optString("status", "").uppercase(Locale.US)
+            statusStr != "FAILED" && statusStr != "ERROR" && statusStr != "CANCELLED"
         } catch (_: Exception) {
             false
         }
@@ -1127,12 +1260,16 @@ class SorynthMeshForegroundService : Service() {
             if (postEmergencyToSupabase(msgId, obj, pathList, hops)) {
                 markNativeDelivered(msgId)
                 removeFromNativeQueue(msgId)
+                notifyUiNativeSync(msgId, delivered = true)
                 uploadedAny = true
             }
         }
         if (uploadedAny) {
-            updateNotificationText("Ready to forward nearby offline SOS alerts")
-            applyRuntimeState(currentPeerId, checkSystemOnline(), uiPendingCount + nativeQueueSize())
+            updateNotificationText(
+                if (nativeQueueSize() > 0) "Carrying ${nativeQueueSize()} offline SOS packet(s)"
+                else "Ready to forward nearby offline SOS alerts"
+            )
+            refreshAdvertisementState(checkSystemOnline())
         }
     }
 
